@@ -10,85 +10,67 @@
   <body>
     <main class="app-shell">
       <header class="topbar">
-        <a class="brand" href="#" aria-label="Bridgeworks Lab home">
-          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span><small>ENGINEERING LAB</small><strong>Bridgeworks</strong></span>
-        </a>
-        <div class="top-actions">
-          <button id="undoButton" class="quiet-button" type="button" title="Undo last change">↶ <span>Undo</span></button>
-          <button id="resetButton" class="quiet-button" type="button">Reset</button>
-          <button id="runButton" class="run-button" type="button"><span aria-hidden="true">▶</span> Test bridge</button>
-        </div>
+        <a class="brand" href="#" aria-label="Bridgeworks Lab home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span><small>ENGINEERING LAB</small><strong>Bridgeworks</strong></span></a>
+        <div class="top-actions"><button id="undoButton" class="quiet-button" type="button" title="Undo last change">↶ <span>Undo</span></button><button id="resetButton" class="quiet-button" type="button">Reset</button><button id="runButton" class="run-button" type="button"><span aria-hidden="true">▶</span> Test bridge</button></div>
       </header>
-
       <section class="workspace">
-        <aside class="palette" aria-label="Build tools">
-          <div class="section-title"><span>BUILD KIT</span><span class="step-pill">01 / 02</span></div>
-          <h2>Start with a joint</h2>
-          <p class="intro">Place a joint anywhere on the span, then grow your bridge one beam at a time.</p>
-          <button id="jointTool" class="tool-card joint-tool" type="button" draggable="true" aria-label="Drag to place a joint">
-            <span class="joint-preview" aria-hidden="true"><i></i></span><span><strong>Joint</strong><small>Drag onto the canvas</small></span><span class="drag-mark">⠿</span>
-          </button>
+        <aside class="palette" aria-label="Bridge parts">
+          <div class="section-title"><span>BUILD KIT</span><span class="step-pill">DRAG TO CANVAS</span></div>
+          <h2>Joints</h2>
+          <p class="intro">Start with a joint. Supports show the forces they can resist.</p>
+          <div class="joint-list">
+            <button class="tool-card joint-tool" type="button" draggable="true" data-joint="pin" title="Pin: resists horizontal and vertical movement (Fx, Fy)"><span class="joint-art pin-art"><i></i></span><span><strong>Pin support</strong><small>Horizontal + vertical · Fx, Fy</small></span><span class="drag-mark">⠿</span></button>
+            <button class="tool-card joint-tool" type="button" draggable="true" data-joint="roller" title="Roller: resists vertical movement only (Fy)"><span class="joint-art roller-art"><i></i></span><span><strong>Roller support</strong><small>Vertical only · Fy</small></span><span class="drag-mark">⠿</span></button>
+            <button class="tool-card joint-tool" type="button" draggable="true" data-joint="fixed" title="Fixed: resists horizontal and vertical movement and rotation (Fx, Fy, M)"><span class="joint-art fixed-art"><i></i></span><span><strong>Fixed support</strong><small>Fx, Fy + moment · M</small></span><span class="drag-mark">⠿</span></button>
+            <button class="tool-card joint-tool" type="button" draggable="true" data-joint="link" title="Link: resists movement along the link axis (one axial reaction)"><span class="joint-art link-art"><i></i></span><span><strong>Link support</strong><small>Along link axis · R</small></span><span class="drag-mark">⠿</span></button>
+            <button class="tool-card joint-tool" type="button" draggable="true" data-joint="free" title="Free joint: connects members; no support reaction"><span class="joint-art free-art"><i></i></span><span><strong>Free joint</strong><small>Member connection · no reaction</small></span><span class="drag-mark">⠿</span></button>
+          </div>
           <div class="palette-divider"></div>
-          <div class="section-title"><span>BEAM DIRECTIONS</span><span class="tiny-note">TIP TO TIP</span></div>
-          <p class="hint">Drag a beam onto a joint, then drag its free end to a new point or existing joint.</p>
+          <div class="section-title"><span>BEAMS</span><span class="tiny-note">TIP TO TIP</span></div>
+          <p class="hint">Choose a beam, click its first joint, then click where its other tip should land.</p>
           <div class="beam-list">
-            <button class="tool-card beam-tool" data-beam="horizontal" type="button" draggable="true"><span class="beam-preview horizontal" aria-hidden="true"><i></i></span><span><strong>Horizontal</strong><small>Left ↔ right</small></span><span class="drag-mark">⠿</span></button>
-            <button class="tool-card beam-tool" data-beam="vertical" type="button" draggable="true"><span class="beam-preview vertical" aria-hidden="true"><i></i></span><span><strong>Vertical</strong><small>Up ↕ down</small></span><span class="drag-mark">⠿</span></button>
-            <button class="tool-card beam-tool" data-beam="diagonal-up" type="button" draggable="true"><span class="beam-preview diagonal-up" aria-hidden="true"><i></i></span><span><strong>Diagonal up</strong><small>Lower left ↗ upper right</small></span><span class="drag-mark">⠿</span></button>
-            <button class="tool-card beam-tool" data-beam="diagonal-down" type="button" draggable="true"><span class="beam-preview diagonal-down" aria-hidden="true"><i></i></span><span><strong>Diagonal down</strong><small>Upper left ↘ lower right</small></span><span class="drag-mark">⠿</span></button>
+            <button class="tool-card beam-tool" data-beam="horizontal" type="button" draggable="true"><span class="beam-preview horizontal"><i></i></span><span><strong>Horizontal</strong><small>Left ↔ right</small></span><span class="drag-mark">⠿</span></button>
+            <button class="tool-card beam-tool" data-beam="vertical" type="button" draggable="true"><span class="beam-preview vertical"><i></i></span><span><strong>Vertical</strong><small>Up ↕ down</small></span><span class="drag-mark">⠿</span></button>
+            <button class="tool-card beam-tool" data-beam="diagonal-up" type="button" draggable="true"><span class="beam-preview diagonal-up"><i></i></span><span><strong>Diagonal up</strong><small>Lower left ↗ upper right</small></span><span class="drag-mark">⠿</span></button>
+            <button class="tool-card beam-tool" data-beam="diagonal-down" type="button" draggable="true"><span class="beam-preview diagonal-down"><i></i></span><span><strong>Diagonal down</strong><small>Upper left ↘ lower right</small></span><span class="drag-mark">⠿</span></button>
           </div>
-          <div class="palette-tip"><span>✦</span><p><strong>Tip-to-tip building</strong><br />Beam ends snap to joints so every connection stays joined.</p></div>
+          <p class="reaction-key"><strong>Reaction force key</strong><br><b>Fx</b> horizontal · <b>Fy</b> vertical<br><b>M</b> rotation · <b>R</b> along a link</p>
         </aside>
-
         <section class="canvas-panel" aria-label="Bridge workspace">
-          <div class="canvas-toolbar">
-            <div class="status-wrap"><span id="statusDot" class="status-dot"></span><strong id="statusText">Place your first joint</strong></div>
-            <div class="canvas-tip"><span class="keycap">DRAG</span> tools onto the span</div>
-          </div>
+          <div class="canvas-toolbar"><div class="status-wrap"><span id="statusDot" class="status-dot"></span><strong id="statusText">Drag a joint onto the canvas</strong></div><div class="canvas-tip"><span class="keycap">TIP TO TIP</span> Build across the gap</div></div>
           <div id="stage" class="stage">
-            <svg id="bridgeSvg" viewBox="0 0 900 500" role="application" aria-label="Bridge building canvas. Drag a joint or beam tool here to build.">
+            <svg id="bridgeSvg" viewBox="0 0 900 500" role="application" aria-label="Bridge construction canvas">
               <defs>
-                <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dff1f7"/><stop offset="1" stop-color="#f5f8f6"/></linearGradient>
-                <linearGradient id="beamSteel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7894a7"/><stop offset=".48" stop-color="#dce7eb"/><stop offset="1" stop-color="#527083"/></linearGradient>
-                <linearGradient id="beamColor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#55a4aa"/><stop offset=".48" stop-color="#b9e2dd"/><stop offset="1" stop-color="#347f88"/></linearGradient>
-                <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#cbdde1" stroke-width="1" opacity=".55"/></pattern>
-                <filter id="softShadow" x="-30%" y="-50%" width="160%" height="200%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#274a58" flood-opacity=".22"/></filter>
+                <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#83c9e8"/><stop offset="1" stop-color="#d9f0f4"/></linearGradient>
+                <linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#70c5d0"/><stop offset="1" stop-color="#378fa7"/></linearGradient>
+                <linearGradient id="beamSteel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#91a8b4"/><stop offset=".45" stop-color="#e4edf0"/><stop offset="1" stop-color="#527083"/></linearGradient>
+                <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#d5e6e8" stroke-width="1" opacity=".45"/></pattern>
+                <filter id="softShadow" x="-30%" y="-50%" width="160%" height="200%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#274a58" flood-opacity=".24"/></filter>
               </defs>
-              <rect width="900" height="500" fill="url(#sky)" />
-              <rect width="900" height="500" fill="url(#grid)" />
-              <g class="clouds" fill="#fff" opacity=".76"><ellipse cx="116" cy="78" rx="42" ry="13"/><ellipse cx="140" cy="72" rx="29" ry="19"/><ellipse cx="748" cy="68" rx="53" ry="14"/><ellipse cx="779" cy="61" rx="34" ry="20"/></g>
-              <g id="supports" aria-label="Fixed bridge supports">
-                <path d="M72 390H828" class="ground-line" />
-                <g class="support" transform="translate(150 390)"><path d="M-24 0 0-28 24 0Z"/><path d="M-29 5H29"/><circle cx="-12" cy="10" r="3"/><circle cx="0" cy="10" r="3"/><circle cx="12" cy="10" r="3"/><text x="0" y="34">PIN</text></g>
-                <g class="support roller" transform="translate(750 390)"><path d="M-24 0 0-28 24 0Z"/><path d="M-29 5H29"/><circle cx="-12" cy="10" r="3"/><circle cx="0" cy="10" r="3"/><circle cx="12" cy="10" r="3"/><text x="0" y="34">ROLLER</text></g>
-              </g>
+              <rect width="900" height="500" fill="url(#sky)"/><rect width="900" height="500" fill="url(#grid)"/>
+              <g class="clouds" fill="#fff" opacity=".7"><ellipse cx="116" cy="78" rx="42" ry="13"/><ellipse cx="140" cy="72" rx="29" ry="19"/><ellipse cx="748" cy="68" rx="53" ry="14"/><ellipse cx="779" cy="61" rx="34" ry="20"/></g>
+              <g aria-label="Ground and water gap"><path class="water-body" d="M185 350 Q450 330 715 350 L760 500H140Z"/><path class="water-wave" d="M245 397q25-9 50 0t50 0 50 0 50 0 50 0 50 0 50 0 50 0M220 438q25-9 50 0t50 0 50 0 50 0 50 0 50 0 50 0 50 0 50 0"/>
+                <path class="bank-back" d="M0 315 Q92 292 190 326 L190 500H0Z"/><path class="bank-back" d="M710 326 Q808 292 900 315V500H710Z"/>
+                <path class="grass" d="M0 315 Q92 292 190 326 L190 355 Q95 329 0 344Z"/><path class="grass" d="M710 326 Q808 292 900 315V344 Q805 329 710 355Z"/>
+                <path class="soil" d="M0 355 Q95 337 190 363V500H0Z"/><path class="soil" d="M710 363 Q805 337 900 355V500H710Z"/>
+                <g class="dirt-specks"><circle cx="58" cy="405" r="3"/><circle cx="124" cy="450" r="3"/><circle cx="785" cy="412" r="3"/><circle cx="847" cy="457" r="3"/></g>
+                <path class="ground-edge" d="M0 315 Q92 292 190 326 M710 326 Q808 292 900 315"/></g>
               <g id="membersLayer"></g><g id="nodesLayer"></g><g id="previewLayer"></g><g id="carLayer"></g>
-              <g class="span-labels"><text x="450" y="458">BRIDGE SPAN</text><text x="450" y="477">Connect your structure to both supports</text></g>
+              <g class="span-labels"><text x="450" y="470">RIVER GAP · BUILD YOUR BRIDGE ACROSS</text></g>
             </svg>
-            <div id="emptyHint" class="empty-hint"><span class="empty-icon">＋</span><strong>Your bridge starts here</strong><span>Drag a joint from the Build Kit to place your first connection point.</span></div>
+            <div id="emptyHint" class="empty-hint"><span class="empty-icon">＋</span><strong>Start at the riverbank</strong><span>Drag a joint or support from the left panel, then connect it with beams.</span></div>
             <div id="toast" class="toast" role="status" aria-live="polite"></div>
           </div>
-          <div class="canvas-footer"><span><i class="legend-joint"></i> Joint</span><span><i class="legend-beam"></i> Beam member</span><span class="footer-note">Click a joint to start a beam • Drag joints to reposition • Click a beam to remove</span></div>
+          <div class="canvas-footer"><span><i class="legend-joint"></i> Joint</span><span><i class="legend-beam"></i> Beam member</span><span class="footer-note">Drag joints to move · Click a beam to remove it</span></div>
         </section>
-
-        <aside class="inspector" aria-label="Bridge information">
-          <div class="inspector-heading"><div><span>YOUR DESIGN</span><h2 id="analysisTitle">Ready to build</h2></div><span id="analysisIcon" class="analysis-icon">○</span></div>
-          <div class="inspector-body">
-            <div class="metrics"><div><small>JOINTS</small><strong id="jointCount">0</strong></div><div><small>BEAMS</small><strong id="memberCount">0</strong></div></div>
+        <aside class="inspector" aria-label="Bridge information"><div class="inspector-heading"><div><span>YOUR DESIGN</span><h2 id="analysisTitle">Ready to build</h2></div><span id="analysisIcon" class="analysis-icon">○</span></div>
+          <div class="inspector-body"><div class="metrics"><div><small>JOINTS</small><strong id="jointCount">0</strong></div><div><small>BEAMS</small><strong id="memberCount">0</strong></div></div>
             <div class="progress-block"><div class="progress-label"><strong>Build checklist</strong><span id="progressText">0 of 3</span></div><div class="progress-track"><i id="progressBar"></i></div></div>
-            <div id="checks" class="checks">
-              <div data-check="joints"><span class="check-mark">1</span><p>Place at least two joints</p></div>
-              <div data-check="beams"><span class="check-mark">2</span><p>Connect joints with beams</p></div>
-              <div data-check="supports"><span class="check-mark">3</span><p>Reach both fixed supports</p></div>
-            </div>
-            <div class="inspector-note"><span>ⓘ</span><p>This is a learning sandbox. The visual test is a simplified demonstration, not an engineering safety assessment.</p></div>
-            <div id="testResult" class="test-result hidden"></div>
+            <div id="checks" class="checks"><div data-check="joints"><span class="check-mark">1</span><p>Place at least two joints</p></div><div data-check="beams"><span class="check-mark">2</span><p>Connect joints with beams</p></div><div data-check="supports"><span class="check-mark">3</span><p>Reach both riverbanks</p></div></div>
+            <div class="inspector-note"><span>ⓘ</span><p>Learning model only: reactions are described in the joint key; this visual test is not a structural safety assessment.</p></div><div id="testResult" class="test-result hidden"></div>
           </div>
         </aside>
-      </section>
-      <footer class="app-footer"><span>BRIDGEWORKS LAB</span><span>Build • Connect • Explore</span></footer>
-    </main>
-    <script src="app.js"></script>
+      </section><footer class="app-footer"><span>BRIDGEWORKS LAB</span><span>Build • Connect • Explore</span></footer>
+    </main><script src="app.js"></script>
   </body>
 </html>

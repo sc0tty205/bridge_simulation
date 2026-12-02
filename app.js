@@ -1,245 +1,99 @@
 (() => {
   const NS = "http://www.w3.org/2000/svg";
-  const svg = document.querySelector("#bridgeSvg");
-  const stage = document.querySelector("#stage");
-  const membersLayer = document.querySelector("#membersLayer");
-  const nodesLayer = document.querySelector("#nodesLayer");
-  const previewLayer = document.querySelector("#previewLayer");
-  const carLayer = document.querySelector("#carLayer");
-  const $ = (selector) => document.querySelector(selector);
-  const supports = [{ id: "left", x: 150, y: 390 }, { id: "right", x: 750, y: 390 }];
-  const directions = {
-    horizontal: { angle: 0, dx: 1, dy: 0, label: "horizontal" },
-    vertical: { angle: -Math.PI / 2, dx: 0, dy: -1, label: "vertical" },
-    "diagonal-up": { angle: -Math.PI / 4, dx: Math.SQRT1_2, dy: -Math.SQRT1_2, label: "diagonal up" },
-    "diagonal-down": { angle: Math.PI / 4, dx: Math.SQRT1_2, dy: Math.SQRT1_2, label: "diagonal down" },
-  };
-  const state = { nodes: [], members: [], history: [], nextId: 1, drawing: null, draggingNode: null, toastTimer: 0, testTimer: 0, running: false };
-  const make = (tag, attrs = {}) => {
-    const el = document.createElementNS(NS, tag);
-    Object.entries(attrs).forEach(([key, value]) => el.setAttribute(key, value));
-    return el;
-  };
-  function saveHistory() {
-    state.history.push(JSON.stringify({ nodes: state.nodes, members: state.members }));
-    if (state.history.length > 40) state.history.shift();
+  const svg = document.querySelector("#bridgeSvg"), stage = document.querySelector("#stage");
+  const membersLayer = document.querySelector("#membersLayer"), nodesLayer = document.querySelector("#nodesLayer"), previewLayer = document.querySelector("#previewLayer"), carLayer = document.querySelector("#carLayer");
+  const $ = (s) => document.querySelector(s);
+  const beamNames = { horizontal: "Horizontal", vertical: "Vertical", "diagonal-up": "Diagonal up", "diagonal-down": "Diagonal down" };
+  const jointNames = { pin: "Pin support", roller: "Roller support", fixed: "Fixed support", link: "Link support", free: "Free joint" };
+  const state = { nodes: [], members: [], history: [], id: 1, selectedBeam: null, firstNode: null, drag: null, drawing: null, moved: false, toastTimer: 0, running: false };
+  const make = (tag, attrs = {}) => { const el = document.createElementNS(NS, tag); Object.entries(attrs).forEach(([k,v]) => el.setAttribute(k,v)); return el; };
+  function point(event) { const p = svg.createSVGPoint(); p.x = event.clientX; p.y = event.clientY; const m = svg.getScreenCTM(); return m ? p.matrixTransform(m.inverse()) : {x:450,y:250}; }
+  function say(message, kind="") { const el=$("#toast"); el.textContent=message; el.className=`toast show ${kind}`; clearTimeout(state.toastTimer); state.toastTimer=setTimeout(()=>el.classList.remove("show"),2800); }
+  function status(text, active=false) { $("#statusText").textContent=text; $("#statusDot").classList.toggle("active",active); }
+  function checkpoint() { state.history.push(JSON.stringify({nodes:state.nodes,members:state.members})); if(state.history.length>40) state.history.shift(); }
+  function onCanvas(p) { return p.x>=18&&p.x<=882&&p.y>=20&&p.y<=410; }
+  function near(p, except=null, r=22) { return state.nodes.find(n=>n.id!==except&&Math.hypot(n.x-p.x,n.y-p.y)<r)||null; }
+  function groundY(x) { return x<190 ? 315+(x/190)*11 : x>710 ? 337+((900-x)/190)*11 : null; }
+  function addJoint(p,type="free") {
+    if(!onCanvas(p)){say("Drop the joint inside the bridge scene.","warning");return;}
+    if(near(p,null,23)){say("A joint is already at that spot.","warning");return;}
+    checkpoint(); const gy=groundY(p.x); let y=p.y;
+    if(type!=="free"&&gy!==null&&p.y>gy-75&&p.y<gy+35)y=gy-1;
+    state.nodes.push({id:`j${state.id++}`,x:p.x,y,type}); state.selectedBeam=null; updatePalette(); render();
+    say(`${jointNames[type]} placed${type==="pin"?" · Fx and Fy reaction":type==="roller"?" · Fy reaction":type==="fixed"?" · Fx, Fy and moment reaction":type==="link"?" · axial reaction":""}.`,"success"); status("Choose a beam, then click its first joint",true);
   }
-  function toast(message, kind = "") {
-    const el = $("#toast"); el.textContent = message; el.className = `toast show ${kind}`;
-    clearTimeout(state.toastTimer); state.toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+  function selectBeam(type) { state.selectedBeam=type; state.firstNode=null; document.querySelectorAll(".beam-tool").forEach(b=>b.classList.toggle("selected",b.dataset.beam===type)); status(`${beamNames[type]} selected · click a starting joint`,true); }
+  function updatePalette() { document.querySelectorAll(".joint-tool").forEach(b=>b.classList.remove("selected")); }
+  function beamEnd(start,p,type) {
+    const dx=p.x-start.x,dy=p.y-start.y; let x,y;
+    if(type==="horizontal"){ x=start.x+(dx<0?-1:1)*Math.max(34,Math.abs(dx)); y=start.y; }
+    else if(type==="vertical"){ x=start.x; y=start.y+(dy<0?-1:1)*Math.max(34,Math.abs(dy)); }
+    else { const signX=dx<0?-1:1, signY=type==="diagonal-up"?-signX:signX; const length=Math.max(48,Math.min(260,Math.hypot(dx,dy))); const leg=length/Math.SQRT2; x=start.x+signX*leg; y=start.y+signY*leg; }
+    return {x,y};
   }
-  function setStatus(message, active = false) {
-    $("#statusText").textContent = message;
-    $("#statusDot").classList.toggle("active", active);
+  function activateNode(node) {
+    if(!state.selectedBeam){status("Choose a beam from the left panel",false);return;}
+    if(!state.firstNode){state.firstNode=node.id; status(`Starting at ${jointNames[node.type]} · click the beam tip location`,true); renderPreview();return;}
+    if(state.firstNode===node.id){state.firstNode=null;renderPreview();status(`${beamNames[state.selectedBeam]} selected · click a starting joint`,true);return;}
+    commitBeam(node);
   }
-  function pointFromEvent(event) {
-    const p = svg.createSVGPoint(); p.x = event.clientX; p.y = event.clientY;
-    const matrix = svg.getScreenCTM();
-    return matrix ? p.matrixTransform(matrix.inverse()) : { x: 450, y: 250 };
+  function commitBeam(targetNode=null, targetPoint=null) {
+    const start=state.nodes.find(n=>n.id===state.firstNode); if(!start||!state.selectedBeam)return;
+    const raw=targetNode?{x:targetNode.x,y:targetNode.y}:targetPoint;
+    const endPoint=beamEnd(start,raw,state.selectedBeam);
+    if(!onCanvas(endPoint)){say("Keep beam tips inside the bridge scene.","warning");return;}
+    let end=near(endPoint,start.id,26);
+    if(targetNode&&Math.hypot(targetNode.x-endPoint.x,targetNode.y-endPoint.y)<38)end=targetNode;
+    if(!end)end={id:`j${state.id++}`,x:endPoint.x,y:endPoint.y,type:"free"};
+    if(end.id===start.id||Math.hypot(end.x-start.x,end.y-start.y)<30){say("Move the beam tip farther from its starting joint.","warning");return;}
+    if(state.members.some(m=>(m.a===start.id&&m.b===end.id)||(m.a===end.id&&m.b===start.id))){say("Those joints already have a beam.","warning");state.firstNode=null;renderPreview();return;}
+    checkpoint(); if(!state.nodes.some(n=>n.id===end.id))state.nodes.push(end);
+    state.members.push({id:`b${state.id++}`,a:start.id,b:end.id,type:state.selectedBeam}); state.firstNode=end.id; $("#testResult").classList.add("hidden"); render();
+    say("Beam placed tip to tip. Continue from the new joint or choose another beam.","success"); status("Beam connected · continue building",true);
   }
-  function nearNode(point, except = null, radius = 23) {
-    return state.nodes.find((node) => node.id !== except && Math.hypot(node.x - point.x, node.y - point.y) < radius) || null;
-  }
-  function supportAt(point) {
-    return supports.find((support) => Math.abs(point.x - support.x) < 27 && Math.abs(point.y - 362) < 44) || null;
-  }
-  function nodeAt(point) {
-    const close = nearNode(point, null, 25);
-    if (close) return close;
-    const support = supportAt(point);
-    if (support) {
-      let node = state.nodes.find((item) => item.support === support.id);
-      if (!node) { node = { id: `n${state.nextId++}`, x: support.x, y: 362, support: support.id }; state.nodes.push(node); }
-      return node;
-    }
-    return null;
-  }
-  function onCanvas(point) { return point.x >= 28 && point.x <= 872 && point.y >= 28 && point.y <= 395; }
-  function addJoint(point) {
-    if (!onCanvas(point)) return;
-    const support = supportAt(point);
-    const snap = nearNode(point, null, 24);
-    if (snap) { toast("There is already a joint there.", "warning"); return; }
-    saveHistory();
-    state.nodes.push({ id: `n${state.nextId++}`, x: support ? support.x : point.x, y: support ? 362 : point.y, support: support?.id || null });
-    state.nodes = mergeDuplicateNodes(state.nodes);
-    render(); toast(support ? `Joint placed on the ${support.id} support.` : "Joint placed. Add a beam from this point.", "success");
-    setStatus("Choose a beam and start from a joint", true);
-  }
-  function mergeDuplicateNodes(nodes) { const seen = new Set(); return nodes.filter((node) => { if (seen.has(node.id)) return false; seen.add(node.id); return true; }); }
-  function snapAngle(start, point, direction) {
-    const def = directions[direction];
-    const dx = point.x - start.x, dy = point.y - start.y;
-    const length = Math.max(34, Math.hypot(dx, dy));
-    let sign = 1;
-    if (direction === "horizontal" && dx < 0) sign = -1;
-    if (direction === "vertical" && dy > 0) sign = -1;
-    if ((direction === "diagonal-up" || direction === "diagonal-down") && dx < 0) sign = -1;
-    return { x: start.x + def.dx * length * sign, y: start.y + def.dy * length * sign };
-  }
-  function beginBeam(type, start, point) {
-    const origin = start?.id ? start : nodeAt(start);
-    if (!origin) { toast("Start every beam at an existing joint or support.", "warning"); setStatus("Place a joint first"); return; }
-    state.drawing = { type, startId: origin.id, point: point || { x: origin.x + 100, y: origin.y } };
-    setStatus(`Drag the ${directions[type].label} beam end to a joint or open point`, true);
-    renderPreview();
-  }
-  function finishBeam(point) {
-    if (!state.drawing) return;
-    const drawing = state.drawing;
-    const start = state.nodes.find((node) => node.id === drawing.startId);
-    if (!start) { state.drawing = null; renderPreview(); return; }
-    const endPoint = snapAngle(start, point, drawing.type);
-    if (!onCanvas(endPoint)) { toast("Keep the beam inside the bridge span.", "warning"); state.drawing = null; renderPreview(); return; }
-    let end = nearNode(endPoint, start.id, 26);
-    const endSupport = supportAt(endPoint);
-    if (!end && endSupport) end = state.nodes.find((node) => node.support === endSupport.id) || { id: `n${state.nextId++}`, x: endSupport.x, y: 362, support: endSupport.id };
-    if (!end) end = { id: `n${state.nextId++}`, x: endPoint.x, y: endPoint.y, support: null };
-    if (end.id === start.id || Math.hypot(end.x - start.x, end.y - start.y) < 30) { toast("Move the beam tip farther from its starting joint.", "warning"); state.drawing = null; renderPreview(); return; }
-    const already = state.members.some((member) => (member.a === start.id && member.b === end.id) || (member.a === end.id && member.b === start.id));
-    if (already) { toast("Those two joints already have a beam.", "warning"); state.drawing = null; renderPreview(); return; }
-    saveHistory();
-    if (!state.nodes.some((node) => node.id === end.id)) state.nodes.push(end);
-    state.members.push({ id: `m${state.nextId++}`, a: start.id, b: end.id, type: drawing.type });
-    state.drawing = null; state.running = false; $("#testResult").classList.add("hidden"); render();
-    toast("Beam connected tip to tip.", "success"); setStatus("Bridge build mode", true);
-  }
-  function renderPreview() {
-    previewLayer.replaceChildren();
-    if (!state.drawing) return;
-    const start = state.nodes.find((node) => node.id === state.drawing.startId); if (!start) return;
-    const end = snapAngle(start, state.drawing.point, state.drawing.type);
-    const g = make("g", { class: "beam-preview-group", "pointer-events": "none" });
-    g.append(make("line", { x1: start.x, y1: start.y, x2: end.x, y2: end.y, class: "beam-shadow" }));
-    g.append(make("line", { x1: start.x, y1: start.y, x2: end.x, y2: end.y, class: "beam-core preview-beam" }));
-    g.append(make("circle", { cx: end.x, cy: end.y, r: 10, class: "preview-tip" })); previewLayer.append(g);
+  function drawJointGlyph(group,node) {
+    const x=node.x,y=node.y;
+    if(node.type==="free") { group.append(make("circle",{cx:x,cy:y,r:9,class:"joint-ring free-ring"}),make("circle",{cx:x,cy:y,r:3.5,class:"joint-core"})); return; }
+    if(node.type==="pin") { group.append(make("path",{d:`M${x} ${y+7} l-13 18 h26 z`,class:"joint-symbol pin-symbol"}),make("path",{d:`M${x-17} ${y+27}h34`,class:"support-base"})); }
+    if(node.type==="roller") { group.append(make("path",{d:`M${x} ${y+2} l-13 17 h26 z`,class:"joint-symbol roller-symbol"}),make("circle",{cx:x-8,cy:y+23,r:3,class:"roller-wheel"}),make("circle",{cx:x,cy:y+23,r:3,class:"roller-wheel"}),make("circle",{cx:x+8,cy:y+23,r:3,class:"roller-wheel"})); }
+    if(node.type==="fixed") { group.append(make("path",{d:`M${x-6} ${y-9}h12v18h-12z`,class:"joint-symbol fixed-symbol"}),make("path",{d:`M${x-15} ${y-11}l-8 7m8-1-8 7m8-1-8 7m8-1-8 7`,class:"fixed-hatch"})); }
+    if(node.type==="link") { group.append(make("line",{x1:x,y1:y+7,x2:x+17,y2:y+25,class:"link-rod"}),make("circle",{cx:x+17,cy:y+25,r:5,class:"link-anchor"})); }
+    group.append(make("circle",{cx:x,cy:y,r:6,class:"joint-ring"}),make("circle",{cx:x,cy:y,r:2.5,class:"joint-core"}));
   }
   function render() {
     membersLayer.replaceChildren(); nodesLayer.replaceChildren();
-    for (const member of state.members) {
-      const a = state.nodes.find((n) => n.id === member.a), b = state.nodes.find((n) => n.id === member.b); if (!a || !b) continue;
-      const g = make("g", { class: "member-group", tabindex: "0", role: "button", "aria-label": `Remove ${directions[member.type].label} beam`, "data-member": member.id });
-      g.append(make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "beam-shadow" }));
-      g.append(make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "beam-core" }));
-      g.append(make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "beam-highlight" }));
-      g.addEventListener("click", () => removeMember(member.id));
-      g.addEventListener("keydown", (event) => { if (event.key === "Delete" || event.key === "Backspace") removeMember(member.id); });
-      membersLayer.append(g);
-    }
-    for (const node of state.nodes) {
-      const g = make("g", { class: `joint-group${node.support ? " supported-joint" : ""}`, "data-node": node.id, tabindex: "0", role: "button", "aria-label": `${node.support || "Bridge"} joint` });
-      g.append(make("circle", { cx: node.x, cy: node.y, r: 18, class: "joint-hit" }));
-      g.append(make("circle", { cx: node.x, cy: node.y, r: 10, class: "joint-outer" }));
-      g.append(make("circle", { cx: node.x, cy: node.y, r: 4, class: "joint-center" }));
-      g.addEventListener("pointerdown", onNodePointerDown);
-      g.addEventListener("click", (event) => { if (event.detail === 0 && state.selectedBeam) beginBeam(state.selectedBeam, node, { x: node.x + 90, y: node.y }); });
-      nodesLayer.append(g);
-    }
-    renderPreview(); updateInspector();
-    $("#emptyHint").classList.toggle("hidden", state.nodes.length > 0);
-    $("#undoButton").disabled = !state.history.length || state.running;
+    state.members.forEach(member=>{const a=state.nodes.find(n=>n.id===member.a),b=state.nodes.find(n=>n.id===member.b);if(!a||!b)return;
+      const g=make("g",{class:"member-group",tabindex:"0",role:"button",title:`${beamNames[member.type]} beam · click to remove`});
+      g.append(make("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,class:"beam-shadow"}),make("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,class:"beam-core"}),make("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,class:"beam-highlight"}));
+      g.addEventListener("click",()=>removeMember(member.id));g.addEventListener("keydown",e=>{if(e.key==="Delete"||e.key==="Backspace")removeMember(member.id);});membersLayer.append(g);
+    });
+    state.nodes.forEach(node=>{const g=make("g",{class:`joint-group ${node.type}-node${state.firstNode===node.id?" active-joint":""}`,"data-node":node.id,tabindex:"0",role:"button","aria-label":`${jointNames[node.type]}. ${reactionText(node.type)}`});
+      g.append(make("circle",{cx:node.x,cy:node.y,r:21,class:"joint-hit"}));drawJointGlyph(g,node);
+      const label=make("title");label.textContent=`${jointNames[node.type]} — ${reactionText(node.type)}`;g.append(label);
+      g.addEventListener("pointerdown",startNodeDrag);g.addEventListener("click",e=>{if(state.moved){state.moved=false;return;}activateNode(node);});nodesLayer.append(g);
+    });
+    renderPreview(); $("#emptyHint").classList.toggle("hidden",state.nodes.length>0); $("#undoButton").disabled=!state.history.length; updateInspector();
   }
-  function onNodePointerDown(event) {
-    if (event.button !== 0 || state.running) return;
-    const id = event.currentTarget.dataset.node;
-    if (state.selectedBeam) {
-      event.preventDefault(); const node = state.nodes.find((n) => n.id === id); beginBeam(state.selectedBeam, node, pointFromEvent(event));
-      svg.setPointerCapture?.(event.pointerId); return;
-    }
-    event.preventDefault(); state.draggingNode = { id, pointerId: event.pointerId, moved: false };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+  function reactionText(type) {return {pin:"resists horizontal and vertical translation: Fx, Fy",roller:"resists vertical translation: Fy",fixed:"resists horizontal and vertical translation and rotation: Fx, Fy, M",link:"resists translation along its axis: R",free:"member connection with no external support reaction"}[type];}
+  function renderPreview() { previewLayer.replaceChildren(); if(!state.firstNode||!state.selectedBeam)return; const start=state.nodes.find(n=>n.id===state.firstNode);if(!start)return;
+    const p=state.drawing||{x:start.x+100,y:start.y};const end=beamEnd(start,p,state.selectedBeam);previewLayer.append(make("line",{x1:start.x,y1:start.y,x2:end.x,y2:end.y,class:"beam-shadow preview-shadow"}),make("line",{x1:start.x,y1:start.y,x2:end.x,y2:end.y,class:"beam-core preview-beam"}),make("circle",{cx:end.x,cy:end.y,r:9,class:"preview-tip"})); }
+  function startNodeDrag(event) {if(event.button!==0)return; state.drag={id:event.currentTarget.dataset.node,startX:event.clientX,startY:event.clientY,moved:false}; svg.setPointerCapture?.(event.pointerId);}
+  svg.addEventListener("pointermove",event=>{const p=point(event);if(state.firstNode&&state.selectedBeam){state.drawing=p;renderPreview();}if(state.drag){const d=state.drag;if(Math.hypot(event.clientX-d.startX,event.clientY-d.startY)>5)d.moved=true;if(d.moved){const n=state.nodes.find(item=>item.id===d.id);if(n){if(!d.saved){checkpoint();d.saved=true;}n.x=Math.max(20,Math.min(880,p.x));n.y=Math.max(25,Math.min(420,p.y));render();}}}});
+  svg.addEventListener("pointerup",()=>{if(state.drag){state.moved=state.drag.moved;state.drag=null;}});
+  svg.addEventListener("pointercancel",()=>{state.drag=null;});
+  svg.addEventListener("click",event=>{if(event.target.closest("[data-node],.member-group"))return;const p=point(event);if(state.firstNode&&state.selectedBeam)commitBeam(null,p);});
+  function removeMember(id){checkpoint();state.members=state.members.filter(m=>m.id!==id);const used=new Set(state.members.flatMap(m=>[m.a,m.b]));state.nodes=state.nodes.filter(n=>used.has(n.id)||n.type!=="free");render();say("Beam removed.");}
+  function updateInspector(){const used=new Set(state.members.flatMap(m=>[m.a,m.b]));const left=state.nodes.some(n=>n.x<205&&used.has(n.id)),right=state.nodes.some(n=>n.x>695&&used.has(n.id));$("#jointCount").textContent=state.nodes.length;$("#memberCount").textContent=state.members.length;
+    const complete=[state.nodes.length>=2,state.members.length>0,left&&right].filter(Boolean).length;$("#progressText").textContent=`${complete} of 3`;$("#progressBar").style.width=`${complete/3*100}%`;
+    document.querySelector('[data-check="joints"]').classList.toggle("complete",state.nodes.length>=2);document.querySelector('[data-check="beams"]').classList.toggle("complete",state.members.length>0);document.querySelector('[data-check="supports"]').classList.toggle("complete",left&&right);
+    $("#analysisTitle").textContent=complete===3?"Ready to explore":state.members.length?"Keep building":"Ready to build";$("#analysisIcon").textContent=complete===3?"✓":state.members.length?"…":"○";$("#runButton").disabled=state.running||!state.members.length;
   }
-  svg.addEventListener("pointermove", (event) => {
-    const point = pointFromEvent(event);
-    if (state.drawing) { state.drawing.point = point; renderPreview(); }
-    if (state.draggingNode) {
-      const node = state.nodes.find((n) => n.id === state.draggingNode.id); if (!node || node.support) return;
-      if (!state.draggingNode.moved) { saveHistory(); state.draggingNode.moved = true; }
-      node.x = Math.max(28, Math.min(872, point.x)); node.y = Math.max(28, Math.min(390, point.y)); render();
-    }
-  });
-  svg.addEventListener("pointerup", (event) => {
-    if (state.drawing) finishBeam(pointFromEvent(event));
-    if (state.draggingNode) { state.draggingNode = null; render(); }
-  });
-  svg.addEventListener("pointercancel", () => { state.draggingNode = null; if (state.drawing) { state.drawing = null; renderPreview(); } });
-  svg.addEventListener("click", (event) => {
-    if (event.target.closest("[data-node], .member-group") || state.drawing) return;
-    if (state.selectedBeam) { toast("Start a beam by dragging from a joint."); return; }
-  });
-  function removeMember(id) {
-    if (state.running) return; saveHistory(); state.members = state.members.filter((m) => m.id !== id);
-    const used = new Set(state.members.flatMap((m) => [m.a, m.b]));
-    state.nodes = state.nodes.filter((n) => used.has(n.id)); render(); toast("Beam removed.");
-  }
-  function updateInspector() {
-    $("#jointCount").textContent = state.nodes.length; $("#memberCount").textContent = state.members.length;
-    const touches = new Set(state.members.flatMap((m) => [m.a, m.b]));
-    const left = state.nodes.some((n) => n.support === "left" && touches.has(n.id));
-    const right = state.nodes.some((n) => n.support === "right" && touches.has(n.id));
-    const done = [state.nodes.length >= 2, state.members.length > 0, left && right].filter(Boolean).length;
-    $("#progressText").textContent = `${done} of 3`; $("#progressBar").style.width = `${done / 3 * 100}%`;
-    document.querySelector('[data-check="joints"]').classList.toggle("complete", state.nodes.length >= 2);
-    document.querySelector('[data-check="beams"]').classList.toggle("complete", state.members.length > 0);
-    document.querySelector('[data-check="supports"]').classList.toggle("complete", left && right);
-    const title = $("#analysisTitle"), icon = $("#analysisIcon");
-    if (state.running) { title.textContent = "Bridge test running"; icon.textContent = "↻"; }
-    else if (done === 3) { title.textContent = "Ready to explore"; icon.textContent = "✓"; }
-    else if (state.members.length) { title.textContent = "Keep building"; icon.textContent = "…"; }
-    else { title.textContent = "Ready to build"; icon.textContent = "○"; }
-    $("#runButton").disabled = state.running || state.members.length === 0;
-  }
-  function selectTool(type) {
-    state.selectedBeam = type; document.querySelectorAll(".beam-tool").forEach((button) => button.classList.toggle("selected", button.dataset.beam === type));
-    setStatus("Drag from a joint to place the beam", true);
-  }
-  document.querySelectorAll(".beam-tool").forEach((button) => {
-    button.addEventListener("click", () => selectTool(button.dataset.beam));
-    button.addEventListener("dragstart", (event) => { event.dataTransfer.setData("application/x-bridge-beam", button.dataset.beam); event.dataTransfer.effectAllowed = "copy"; selectTool(button.dataset.beam); });
-  });
-  const jointTool = $("#jointTool");
-  jointTool.addEventListener("click", () => { setStatus("Drag a joint onto the span", true); toast("Drag the joint tool onto the canvas to place a joint."); });
-  jointTool.addEventListener("dragstart", (event) => { event.dataTransfer.setData("application/x-bridge-tool", "joint"); event.dataTransfer.effectAllowed = "copy"; });
-  stage.addEventListener("dragover", (event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; });
-  stage.addEventListener("drop", (event) => {
-    event.preventDefault(); const point = pointFromEvent(event);
-    const tool = event.dataTransfer.getData("application/x-bridge-tool");
-    const type = event.dataTransfer.getData("application/x-bridge-beam");
-    if (tool === "joint") { addJoint(point); return; }
-    if (type) {
-      const node = nodeAt(point);
-      if (!node) { toast("Start beams at a joint. Place a joint first.", "warning"); return; }
-      selectTool(type); beginBeam(type, node, point);
-    }
-  });
-  $("#undoButton").addEventListener("click", () => {
-    if (!state.history.length) return;
-    const snapshot = JSON.parse(state.history.pop()); state.nodes = snapshot.nodes; state.members = snapshot.members; state.drawing = null; render(); toast("Last change undone.");
-  });
-  $("#resetButton").addEventListener("click", () => {
-    clearTimeout(state.testTimer); state.nodes = []; state.members = []; state.history = []; state.drawing = null; state.selectedBeam = null; state.running = false;
-    $("#testResult").classList.add("hidden"); carLayer.replaceChildren(); render(); setStatus("Place your first joint"); toast("Workspace cleared.");
-  });
-  $("#runButton").addEventListener("click", () => {
-    if (!state.members.length || state.running) return;
-    const used = new Set(state.members.flatMap((m) => [m.a, m.b]));
-    const left = state.nodes.find((n) => n.support === "left" && used.has(n.id));
-    const right = state.nodes.find((n) => n.support === "right" && used.has(n.id));
-    const result = $("#testResult"); result.classList.remove("hidden", "success", "warning");
-    if (!left || !right) { result.classList.add("warning"); result.innerHTML = "<strong>Not connected yet</strong><span>Extend your beams to the pin and roller supports before running the visual test.</span>"; toast("Connect your design to both supports first.", "warning"); return; }
-    state.running = true; updateInspector(); setStatus("Visual load test", true);
-    result.classList.add("success"); result.innerHTML = "<strong>Bridge test complete</strong><span>Your bridge connects both supports. Try changing the shape or adding more bracing.</span>";
-    const car = make("g", { class: "test-car", transform: "translate(160 320)" });
-    car.append(make("rect", { x: 0, y: 8, width: 52, height: 23, rx: 7 })); car.append(make("path", { d: "M9 8 17 0h19l9 8Z" }));
-    car.append(make("circle", { cx: 13, cy: 33, r: 5 })); car.append(make("circle", { cx: 40, cy: 33, r: 5 })); car.append(make("text", { x: 26, y: -7, "text-anchor": "middle" }));
-    carLayer.replaceChildren(car);
-    const from = 160, distance = 580, duration = 2300, started = performance.now();
-    function animate(now) {
-      const t = Math.min(1, (now - started) / duration); car.setAttribute("transform", `translate(${from + distance * t} 320)`);
-      if (t < 1) state.testTimer = requestAnimationFrame(animate);
-      else { state.running = false; updateInspector(); setStatus("Test complete", false); }
-    }
-    requestAnimationFrame(animate);
-  });
+  document.querySelectorAll(".joint-tool").forEach(button=>button.addEventListener("dragstart",event=>{event.dataTransfer.setData("application/x-joint",button.dataset.joint);event.dataTransfer.effectAllowed="copy";}));
+  document.querySelectorAll(".beam-tool").forEach(button=>{button.addEventListener("click",()=>selectBeam(button.dataset.beam));button.addEventListener("dragstart",event=>{event.dataTransfer.setData("application/x-beam",button.dataset.beam);event.dataTransfer.effectAllowed="copy";selectBeam(button.dataset.beam);});});
+  stage.addEventListener("dragover",event=>{event.preventDefault();event.dataTransfer.dropEffect="copy";});
+  stage.addEventListener("drop",event=>{event.preventDefault();const p=point(event),joint=event.dataTransfer.getData("application/x-joint"),beam=event.dataTransfer.getData("application/x-beam");if(joint){addJoint(p,joint);return;}if(beam){selectBeam(beam);const start=near(p,null,26);if(start){state.firstNode=start.id;state.drawing=p;renderPreview();status(`Starting at ${jointNames[start.type]} · click the tip location`,true);}else say("Drop a beam near a joint to choose its starting point, then click its tip.","warning");}});
+  $("#undoButton").addEventListener("click",()=>{if(!state.history.length)return;const s=JSON.parse(state.history.pop());state.nodes=s.nodes;state.members=s.members;state.firstNode=null;render();say("Last change undone.");});
+  $("#resetButton").addEventListener("click",()=>{state.nodes=[];state.members=[];state.history=[];state.firstNode=null;state.selectedBeam=null;state.running=false;cancelAnimationFrame(state.animation);carLayer.replaceChildren();$("#testResult").classList.add("hidden");document.querySelectorAll(".beam-tool").forEach(b=>b.classList.remove("selected"));render();status("Drag a joint onto the canvas");say("Bridge cleared.");});
+  $("#runButton").addEventListener("click",()=>{if(!state.members.length||state.running)return;const used=new Set(state.members.flatMap(m=>[m.a,m.b]));const left=state.nodes.some(n=>n.x<205&&used.has(n.id)),right=state.nodes.some(n=>n.x>695&&used.has(n.id));const result=$("#testResult");result.classList.remove("hidden","success","warning");if(!left||!right){result.classList.add("warning");result.innerHTML="<strong>Not across the gap yet</strong><span>Connect your bridge to joints on both riverbanks to run the visual crossing.</span>";say("Connect the bridge to both riverbanks first.","warning");return;}state.running=true;result.classList.add("success");result.innerHTML="<strong>Crossing complete</strong><span>The visual vehicle crossed your connected bridge. This is not a strength or safety calculation.</span>";const car=make("g",{class:"test-car",transform:"translate(155 275)"});car.append(make("rect",{x:0,y:8,width:52,height:23,rx:7}),make("path",{d:"M9 8 17 0h19l9 8Z"}),make("circle",{cx:13,cy:33,r:5}),make("circle",{cx:40,cy:33,r:5}),make("text",{x:26,y:-7,"text-anchor":"middle"}));carLayer.replaceChildren(car);const started=performance.now();function animate(now){const t=Math.min(1,(now-started)/2500);car.setAttribute("transform",`translate(${155+590*t} 275)`);if(t<1)state.animation=requestAnimationFrame(animate);else{state.running=false;status("Crossing complete");}}status("Vehicle crossing",true);state.animation=requestAnimationFrame(animate);});
   render();
 })();
