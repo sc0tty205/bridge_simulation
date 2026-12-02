@@ -30,6 +30,23 @@ The bridge fails if any member's calculated tensile or compressive force exceeds
 
 Students can reset the simulation and edit their bridge after a run. Provide clear feedback if a run cannot start because the design is invalid.
 
+## Design Review
+- Confirm the interface supports the specified bridge-building workflow: members can be placed, snapped to connection points, locked in place, and edited after a run.
+- Review the structural model against the stated scope: a linear-elastic, quasi-static planar truss with pin joints, fixed member properties, and a downward point load applied at each deck joint in sequence. Do not include dynamic effects, bending, fatigue, or buckling.
+- Check that design validation distinguishes invalid layouts—disconnected members, unsupported joints, and structural instability—from bridges that fail strength limits.
+- Verify that results clearly distinguish support reactions from member axial forces, label tension and compression, and show units.
+- Review failure feedback to ensure it identifies the car position, affected member, calculated force, applicable strength limit, and force type.
+- Check usability on smaller screens and accessibility by keyboard and screen readers, including controls, validation messages, and force results.
+
+## Validation Plan
+- Build a valid bridge and confirm members snap to connection points, lock in place, and can be edited after resetting.
+- Test disconnected members, unsupported joints, and structurally unstable layouts. Each must prevent a run, explain the issue and how to correct it, and not be reported as a structural failure.
+- For a valid bridge, verify that the car is evaluated at every deck-joint load position and that support reactions and member axial forces are displayed separately with units and tension/compression labels.
+- Test a bridge that exceeds a tensile limit and one that exceeds a compressive limit. Each run must stop at the failing load position and identify the affected member, calculated force, applicable limit, and force type.
+- Test a bridge that remains within all member limits at every load position. Confirm the car reaches the other side and a success message appears.
+- Start a run and attempt to start another before it finishes. Confirm only one car runs at a time.
+- Check the simulator at smaller screen sizes and verify that all controls and force results are usable with a keyboard and announced meaningfully by a screen reader.
+
 ## Out of scope
 - Multiple cars running at the same time.
 - Dynamic effects such as acceleration, impact, and vibration.
