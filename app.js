@@ -1,305 +1,245 @@
-const SVG_NS = "http://www.w3.org/2000/svg";
-const svg = document.querySelector("#bridgeSvg");
-const stage = document.querySelector("#stage");
-const layers = {
-  nodes: document.querySelector("#nodesLayer"),
-  members: document.querySelector("#membersLayer"),
-  car: document.querySelector("#carLayer"),
-  forces: document.querySelector("#forceLabelsLayer"),
-};
-
-// Six deck joints and six lower-chord joints. Geometry is in metres for analysis.
-const nodes = [];
-for (let i = 0; i < 6; i++) nodes.push({ id: `d${i}`, x: 190 + i * 104, y: 362, m: i, deck: true });
-for (let i = 0; i < 6; i++) nodes.push({ id: `b${i}`, x: 190 + i * 104, y: 262, m: i, deck: false });
-const nodeById = Object.fromEntries(nodes.map((n) => [n.id, n]));
-const materials = {
-  steel: { name: "Steel beam", color: "#314d63", E: 200e6, A: 0.01, tension: 500, compression: 500, dash: "" },
-  light: { name: "Light beam", color: "#e69a40", E: 70e6, A: 0.005, tension: 150, compression: 150, dash: "" },
-  cable: { name: "Cable", color: "#bf5260", E: 160e6, A: 0.002, tension: 250, compression: 8, dash: "8 5" },
-};
-const state = { members: [], selectedType: null, firstNode: null, running: false, timer: null, lastResults: null, toastTimer: null };
-const $ = (selector) => document.querySelector(selector);
-const make = (tag, attrs = {}) => {
-  const element = document.createElementNS(SVG_NS, tag);
-  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
-  return element;
-};
-
-function toast(message, type = "") {
-  const el = $("#toast");
-  el.textContent = message;
-  el.className = `toast show ${type}`;
-  clearTimeout(state.toastTimer);
-  state.toastTimer = setTimeout(() => el.classList.remove("show"), 3000);
-}
-function setMode(text, mode = "") {
-  $("#statusChip b").textContent = text;
-  $("#statusChip").className = `status-chip ${mode}`;
-}
-function getNodePoint(event) {
-  const id = event.target.closest("[data-node]")?.dataset.node;
-  return id ? nodeById[id] : null;
-}
-
-function render() {
-  layers.members.replaceChildren();
-  layers.nodes.replaceChildren();
-  layers.forces.replaceChildren();
-  for (const member of state.members) {
-    const a = nodeById[member.a], b = nodeById[member.b], material = materials[member.type];
-    const line = make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "member-line", stroke: material.color, "stroke-dasharray": material.dash, "data-member-id": member.id, tabindex: 0, role: "button", "aria-label": `${material.name}, remove member` });
-    line.addEventListener("click", (event) => { if (state.running) return; event.stopPropagation(); removeMember(member.id); });
-    line.addEventListener("keydown", (event) => { if (event.key === "Delete" || event.key === "Backspace") removeMember(member.id); });
-    layers.members.append(line);
-    const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
-    layers.members.append(make("circle", { cx: midX, cy: midY, r: 3.2, fill: material.color, class: "member-joint" }));
+(() => {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.querySelector("#bridgeSvg");
+  const stage = document.querySelector("#stage");
+  const membersLayer = document.querySelector("#membersLayer");
+  const nodesLayer = document.querySelector("#nodesLayer");
+  const previewLayer = document.querySelector("#previewLayer");
+  const carLayer = document.querySelector("#carLayer");
+  const $ = (selector) => document.querySelector(selector);
+  const supports = [{ id: "left", x: 150, y: 390 }, { id: "right", x: 750, y: 390 }];
+  const directions = {
+    horizontal: { angle: 0, dx: 1, dy: 0, label: "horizontal" },
+    vertical: { angle: -Math.PI / 2, dx: 0, dy: -1, label: "vertical" },
+    "diagonal-up": { angle: -Math.PI / 4, dx: Math.SQRT1_2, dy: -Math.SQRT1_2, label: "diagonal up" },
+    "diagonal-down": { angle: Math.PI / 4, dx: Math.SQRT1_2, dy: Math.SQRT1_2, label: "diagonal down" },
+  };
+  const state = { nodes: [], members: [], history: [], nextId: 1, drawing: null, draggingNode: null, toastTimer: 0, testTimer: 0, running: false };
+  const make = (tag, attrs = {}) => {
+    const el = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([key, value]) => el.setAttribute(key, value));
+    return el;
+  };
+  function saveHistory() {
+    state.history.push(JSON.stringify({ nodes: state.nodes, members: state.members }));
+    if (state.history.length > 40) state.history.shift();
   }
-  // Pin and roller support symbols, anchored under the end deck joints.
-  for (const [x, label] of [[190, "Pin support"], [710, "Roller support"]]) {
-    layers.nodes.append(make("path", { d: `M${x} 370 l-13 18 h26 z`, class: "support", "aria-label": label }));
+  function toast(message, kind = "") {
+    const el = $("#toast"); el.textContent = message; el.className = `toast show ${kind}`;
+    clearTimeout(state.toastTimer); state.toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
   }
-  for (const node of nodes) {
-    const group = make("g", { class: `node-group ${state.firstNode === node.id ? "node-selected" : ""}`, "data-node": node.id, tabindex: 0, role: "button", "aria-label": `${node.deck ? "Deck" : "Truss"} joint ${node.m + 1}` });
-    group.append(make("circle", { cx: node.x, cy: node.y, r: 14, class: "node-hit" }));
-    group.append(make("circle", { cx: node.x, cy: node.y, r: 5.5, class: node.deck ? "node-dot deck-node" : "node-dot" }));
-    group.addEventListener("click", onNodeClick);
-    group.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onNodeClick(event); } });
-    layers.nodes.append(group);
+  function setStatus(message, active = false) {
+    $("#statusText").textContent = message;
+    $("#statusDot").classList.toggle("active", active);
   }
-  $("#memberCount").textContent = state.members.length;
-  $("#emptyHint").classList.toggle("hidden", state.members.length > 0);
-  $("#undoButton").disabled = state.members.length === 0 || state.running;
-  refreshAnalysis();
-}
-function onNodeClick(event) {
-  if (state.running) return;
-  const node = getNodePoint(event);
-  if (!node) return;
-  if (!state.selectedType) { toast("Choose a member from the palette first."); return; }
-  if (!state.firstNode) {
-    state.firstNode = node.id;
-    setMode("Choose second joint", "building");
-    render();
-    return;
+  function pointFromEvent(event) {
+    const p = svg.createSVGPoint(); p.x = event.clientX; p.y = event.clientY;
+    const matrix = svg.getScreenCTM();
+    return matrix ? p.matrixTransform(matrix.inverse()) : { x: 450, y: 250 };
   }
-  const start = state.firstNode;
-  if (start === node.id) { state.firstNode = null; setMode("Build mode"); render(); return; }
-  if (state.members.some((m) => (m.a === start && m.b === node.id) || (m.a === node.id && m.b === start))) {
-    toast("Those joints already have a member. Click an existing member to remove it.", "warning");
-    state.firstNode = null; render(); return;
+  function nearNode(point, except = null, radius = 23) {
+    return state.nodes.find((node) => node.id !== except && Math.hypot(node.x - point.x, node.y - point.y) < radius) || null;
   }
-  state.members.push({ id: crypto.randomUUID?.() || String(Date.now() + Math.random()), a: start, b: node.id, type: state.selectedType });
-  state.firstNode = null;
-  setMode("Build mode");
-  render();
-}
-function selectMaterial(type) {
-  if (state.running) return;
-  state.selectedType = type;
-  state.firstNode = null;
-  document.querySelectorAll(".member-card").forEach((el) => el.classList.toggle("active", el.dataset.member === type));
-  setMode(`${materials[type].name} selected`, "building");
-  toast(`Select two joints to place a ${materials[type].name.toLowerCase()}.`);
-  render();
-}
-function removeMember(id) {
-  state.members = state.members.filter((member) => member.id !== id);
-  render();
-}
-
-// Linear-elastic 2D truss stiffness solver; force unit is kN and length unit is m.
-function solve(loadNodeId) {
-  const dofCount = nodes.length * 2;
-  const K = Array.from({ length: dofCount }, () => Array(dofCount).fill(0));
-  const load = Array(dofCount).fill(0);
-  load[nodes.findIndex((n) => n.id === loadNodeId) * 2 + 1] = 100;
-  const index = (id) => nodes.findIndex((node) => node.id === id) * 2;
-  for (const member of state.members) {
-    const a = nodeById[member.a], b = nodeById[member.b], material = materials[member.type];
-    const dx = (b.x - a.x) / 104, dy = (b.y - a.y) / 100;
-    const length = Math.hypot(dx, dy), c = dx / length, s = dy / length;
-    const k = material.E * material.A / length;
-    const matrix = [[c*c, c*s, -c*c, -c*s], [c*s, s*s, -c*s, -s*s], [-c*c, -c*s, c*c, c*s], [-c*s, -s*s, c*s, s*s]];
-    const ids = [index(member.a), index(member.a)+1, index(member.b), index(member.b)+1];
-    for (let r = 0; r < 4; r++) for (let col = 0; col < 4; col++) K[ids[r]][ids[col]] += matrix[r][col] * k;
+  function supportAt(point) {
+    return supports.find((support) => Math.abs(point.x - support.x) < 27 && Math.abs(point.y - 362) < 44) || null;
   }
-  // Left pin: x,y fixed. Right roller: y fixed. All other DOFs are free.
-  const fixed = new Set([index("d0"), index("d0") + 1, index("d5") + 1]);
-  const free = Array.from({ length: dofCount }, (_, i) => i).filter((i) => !fixed.has(i));
-  const reduced = free.map((r) => free.map((c) => K[r][c]));
-  const rhs = free.map((i) => load[i]);
-  const solved = gaussianSolve(reduced, rhs);
-  const displacement = Array(dofCount).fill(0);
-  free.forEach((dof, i) => displacement[dof] = solved[i]);
-  const residual = K.map((row, i) => row.reduce((sum, value, j) => sum + value * displacement[j], 0) - load[i]);
-  const memberForces = state.members.map((member) => {
-    const a = nodeById[member.a], b = nodeById[member.b], material = materials[member.type];
-    const dx = (b.x - a.x) / 104, dy = (b.y - a.y) / 100, length = Math.hypot(dx, dy), c = dx/length, s = dy/length;
-    const extension = c * (displacement[index(member.b)] - displacement[index(member.a)]) + s * (displacement[index(member.b)+1] - displacement[index(member.a)+1]);
-    return { member, force: material.E * material.A / length * extension };
-  });
-  return { reactions: { leftX: residual[index("d0")], leftY: residual[index("d0")+1], rightY: residual[index("d5")+1] }, memberForces };
-}
-function gaussianSolve(matrix, vector) {
-  const n = vector.length, a = matrix.map((row, i) => [...row, vector[i]]);
-  for (let col = 0; col < n; col++) {
-    let pivot = col;
-    for (let row = col + 1; row < n; row++) if (Math.abs(a[row][col]) > Math.abs(a[pivot][col])) pivot = row;
-    if (Math.abs(a[pivot][col]) < 1e-8) throw new Error("unstable");
-    [a[col], a[pivot]] = [a[pivot], a[col]];
-    const divisor = a[col][col];
-    for (let j = col; j <= n; j++) a[col][j] /= divisor;
-    for (let row = 0; row < n; row++) {
-      if (row === col) continue;
-      const factor = a[row][col];
-      if (!factor) continue;
-      for (let j = col; j <= n; j++) a[row][j] -= factor * a[col][j];
+  function nodeAt(point) {
+    const close = nearNode(point, null, 25);
+    if (close) return close;
+    const support = supportAt(point);
+    if (support) {
+      let node = state.nodes.find((item) => item.support === support.id);
+      if (!node) { node = { id: `n${state.nextId++}`, x: support.x, y: 362, support: support.id }; state.nodes.push(node); }
+      return node;
     }
+    return null;
   }
-  return a.map((row) => row[n]);
-}
-function validateDesign() {
-  if (!state.members.length) return "Add members to connect the joints and supports.";
-  const adjacency = Object.fromEntries(nodes.map((n) => [n.id, []]));
-  for (const m of state.members) { adjacency[m.a].push(m.b); adjacency[m.b].push(m.a); }
-  const used = nodes.filter((n) => adjacency[n.id].length);
-  const visited = new Set();
-  const stack = used.length ? [used[0].id] : [];
-  while (stack.length) { const id = stack.pop(); if (visited.has(id)) continue; visited.add(id); stack.push(...adjacency[id]); }
-  if (used.some((n) => !visited.has(n.id))) return "Some members are disconnected. Connect every part of the bridge into one structure.";
-  if (!adjacency.d0.length || !adjacency.d5.length) return "Connect the bridge deck to both ground supports.";
-  for (let i = 0; i < 6; i++) if (adjacency[`d${i}`].length === 0) return `Deck joint ${i + 1} is unsupported. Add a member connected to it.`;
-  try { for (let i = 0; i < 6; i++) solve(`d${i}`); }
-  catch { return "This layout is structurally unstable. Add triangles and connect all joints to both supports."; }
-  return "";
-}
-function refreshAnalysis() {
-  const invalid = state.members.length ? validateDesign() : "";
-  const title = $("#analysisTitle"), icon = $("#analysisIcon"), button = $("#runButton");
-  if (state.running) { title.textContent = "Test in progress"; icon.textContent = "↻"; icon.className = "analysis-icon running"; }
-  else if (state.lastResults?.failed) { title.textContent = "Bridge failed"; icon.textContent = "!"; icon.className = "analysis-icon danger"; }
-  else if (state.lastResults?.complete) { title.textContent = "Bridge held!"; icon.textContent = "✓"; icon.className = "analysis-icon success"; }
-  else if (!state.members.length) { title.textContent = "Ready to build"; icon.textContent = "○"; icon.className = "analysis-icon"; }
-  else if (invalid) { title.textContent = "Needs attention"; icon.textContent = "!"; icon.className = "analysis-icon warning"; }
-  else { title.textContent = "Ready to test"; icon.textContent = "✓"; icon.className = "analysis-icon success"; }
-  button.disabled = state.running;
-  if (!state.running && state.members.length) {
-    const checks = $("#checks");
-    checks.innerHTML = `<div class="${state.members.length ? "done" : ""}"><span class="check-dot"></span><p>${state.members.length} member${state.members.length === 1 ? "" : "s"} placed</p></div><div class="${adjacentToSupport("d0") && adjacentToSupport("d5") ? "done" : ""}"><span class="check-dot"></span><p>Connect both supports</p></div><div class="${!invalid ? "done" : ""}"><span class="check-dot"></span><p>${invalid || "Truss is stable"}</p></div>`;
+  function onCanvas(point) { return point.x >= 28 && point.x <= 872 && point.y >= 28 && point.y <= 395; }
+  function addJoint(point) {
+    if (!onCanvas(point)) return;
+    const support = supportAt(point);
+    const snap = nearNode(point, null, 24);
+    if (snap) { toast("There is already a joint there.", "warning"); return; }
+    saveHistory();
+    state.nodes.push({ id: `n${state.nextId++}`, x: support ? support.x : point.x, y: support ? 362 : point.y, support: support?.id || null });
+    state.nodes = mergeDuplicateNodes(state.nodes);
+    render(); toast(support ? `Joint placed on the ${support.id} support.` : "Joint placed. Add a beam from this point.", "success");
+    setStatus("Choose a beam and start from a joint", true);
   }
-  $("#buildSummary").classList.toggle("hidden", Boolean(state.lastResults));
-  $("#resultsPanel").classList.toggle("hidden", !state.lastResults);
-}
-function adjacentToSupport(id) { return state.members.some((m) => m.a === id || m.b === id); }
-function showResults(result, loadNodeId) {
-  state.lastResults = result;
-  const n = nodeById[loadNodeId];
-  $("#carPosition").textContent = n.deck ? `Deck joint ${n.m + 1}` : "—";
-  $("#reactions").innerHTML = `<div><span>Left support · vertical</span><strong>${result.reactions.leftY.toFixed(1)} kN ↑</strong></div><div><span>Right support · vertical</span><strong>${result.reactions.rightY.toFixed(1)} kN ↑</strong></div><div><span>Left support · horizontal</span><strong>${result.reactions.leftX.toFixed(1)} kN</strong></div>`;
-  $("#memberResults").innerHTML = result.memberForces.map(({ member, force }) => `<div class="force-row"><span class="force-key"><i style="background:${materials[member.type].color}"></i>${materials[member.type].name}</span><strong class="${force >= 0 ? "tension" : "compression"}">${Math.abs(force).toFixed(1)} kN ${force >= 0 ? "T" : "C"}</strong></div>`).join("");
-  drawForceLabels(result);
-  $("#carPosition").textContent = `Deck joint ${nodeById[loadNodeId].m + 1}`;
-  refreshAnalysis();
-}
-function drawForceLabels(result) {
-  layers.forces.replaceChildren();
-  for (const [id, label, value] of [["d0", "Rₗ", result.reactions.leftY], ["d5", "Rᵣ", result.reactions.rightY]]) {
-    const n = nodeById[id];
-    const g = make("g", { class: "force-label" });
-    g.append(make("rect", { x: n.x - 25, y: n.y - 48, width: 50, height: 23, rx: 7 }));
-    const t = make("text", { x: n.x, y: n.y - 32, "text-anchor": "middle" }); t.textContent = `${label} ${value.toFixed(0)}`; g.append(t); layers.forces.append(g);
+  function mergeDuplicateNodes(nodes) { const seen = new Set(); return nodes.filter((node) => { if (seen.has(node.id)) return false; seen.add(node.id); return true; }); }
+  function snapAngle(start, point, direction) {
+    const def = directions[direction];
+    const dx = point.x - start.x, dy = point.y - start.y;
+    const length = Math.max(34, Math.hypot(dx, dy));
+    let sign = 1;
+    if (direction === "horizontal" && dx < 0) sign = -1;
+    if (direction === "vertical" && dy > 0) sign = -1;
+    if ((direction === "diagonal-up" || direction === "diagonal-down") && dx < 0) sign = -1;
+    return { x: start.x + def.dx * length * sign, y: start.y + def.dy * length * sign };
   }
-}
-function drawCar(nodeId) {
-  layers.car.replaceChildren();
-  const n = nodeById[nodeId], g = make("g", { transform: `translate(${n.x - 23} ${n.y - 39})`, class: "car" });
-  g.append(make("rect", { x: 0, y: 6, width: 46, height: 20, rx: 6 }));
-  g.append(make("path", { d: "M9 6 15 0h15l8 6Z" }));
-  g.append(make("circle", { cx: 11, cy: 28, r: 4 })); g.append(make("circle", { cx: 35, cy: 28, r: 4 }));
-  const weight = make("text", { x: 23, y: -7, "text-anchor": "middle" }); weight.textContent = "100 kN ↓"; g.append(weight);
-  layers.car.append(g);
-}
-function startRun() {
-  if (state.running) return;
-  if (!state.members.length) { toast("Build a bridge first. Try the sample bridge to see how it works.", "warning"); return; }
-  const issue = validateDesign();
-  if (issue) { toast(issue, "warning"); $("#analysisTitle").textContent = "Needs attention"; return; }
-  state.running = true; state.lastResults = null; state.runIndex = 0;
-  setMode("Car crossing", "running");
-  $("#runButton span").textContent = "Testing…";
-  $("#runButton svg").innerHTML = '<path d="M7 5h4v14H7zM14 5h4v14h-4z"/>';
-  refreshAnalysis();
-  runStep();
-}
-function runStep() {
-  if (state.runIndex >= 6) { finishRun(true); return; }
-  const nodeId = `d${state.runIndex}`;
-  let result;
-  try { result = solve(nodeId); } catch { finishRun(false, "The structure became unstable during the test."); return; }
-  drawCar(nodeId);
-  const failed = result.memberForces.find(({ member, force }) => force > materials[member.type].tension + 1e-5 || -force > materials[member.type].compression + 1e-5);
-  showResults({ ...result, failed: Boolean(failed), complete: false }, nodeId);
-  if (failed) {
-    const type = forceType(failed.force);
-    finishRun(false, `Bridge failed at deck joint ${state.runIndex + 1}: ${materials[failed.member.type].name} exceeded its ${type} limit (${Math.abs(failed.force).toFixed(1)} kN).`, failed);
-    return;
+  function beginBeam(type, start, point) {
+    const origin = start?.id ? start : nodeAt(start);
+    if (!origin) { toast("Start every beam at an existing joint or support.", "warning"); setStatus("Place a joint first"); return; }
+    state.drawing = { type, startId: origin.id, point: point || { x: origin.x + 100, y: origin.y } };
+    setStatus(`Drag the ${directions[type].label} beam end to a joint or open point`, true);
+    renderPreview();
   }
-  state.runIndex++;
-  state.timer = setTimeout(runStep, 850);
-}
-function forceType(force) { return force >= 0 ? "tension" : "compression"; }
-function finishRun(success, message = "Bridge held the 100 kN car load across the span.", failedMember = null) {
-  clearTimeout(state.timer); state.running = false;
-  if (failedMember) {
-    state.lastResults.failed = true;
-    state.lastResults.memberForces = state.lastResults.memberForces.map((entry) => ({ ...entry, failed: entry.member.id === failedMember.member.id }));
-    showResults(state.lastResults, `d${state.runIndex}`);
-    toast(message, "error");
-  } else if (success) {
-    state.lastResults.complete = true;
-    refreshAnalysis(); toast(message, "success");
-  } else { state.lastResults = null; refreshAnalysis(); toast(message, "error"); }
-  setMode(success ? "Test complete" : "Test stopped", success ? "success" : "error");
-  $("#runButton span").textContent = "Test bridge";
-  $("#runButton svg").innerHTML = '<path d="M8 5v14l11-7z"/>';
-  $("#runButton").disabled = false;
-}
-function reset() {
-  clearTimeout(state.timer); state.members = []; state.running = false; state.lastResults = null; state.selectedType = null; state.firstNode = null;
-  layers.car.replaceChildren(); layers.forces.replaceChildren();
-  document.querySelectorAll(".member-card").forEach((el) => el.classList.remove("active"));
-  $("#runButton span").textContent = "Test bridge"; $("#runButton svg").innerHTML = '<path d="M8 5v14l11-7z"/>';
-  setMode("Build mode"); render(); toast("Bridge reset. Start a new design.");
-}
-function loadSample() {
-  if (state.running) return;
-  const members = [];
-  const add = (a, b) => members.push({ id: `sample-${members.length}`, a, b, type: "steel" });
-  for (let i = 0; i < 5; i++) { add(`d${i}`, `d${i+1}`); add(`b${i}`, `b${i+1}`); }
-  for (let i = 0; i < 6; i++) add(`d${i}`, `b${i}`);
-  for (let i = 0; i < 5; i++) { if (i % 2 === 0) add(`b${i}`, `d${i+1}`); else add(`d${i}`, `b${i+1}`); }
-  state.members = members; state.lastResults = null; state.selectedType = null; state.firstNode = null;
-  document.querySelectorAll(".member-card").forEach((el) => el.classList.remove("active"));
-  render(); toast("Sample truss loaded. Press Test bridge to run the 100 kN car across.", "success");
-}
-
-document.querySelectorAll(".member-card").forEach((card) => {
-  card.addEventListener("click", () => selectMaterial(card.dataset.member));
-  card.draggable = true;
-  card.addEventListener("dragstart", (event) => { event.dataTransfer.setData("text/member-type", card.dataset.member); selectMaterial(card.dataset.member); });
-});
-stage.addEventListener("dragover", (event) => event.preventDefault());
-stage.addEventListener("drop", (event) => {
-  event.preventDefault();
-  const type = event.dataTransfer.getData("text/member-type");
-  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-node]");
-  if (type && target) { selectMaterial(type); target.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
-});
-$("#runButton").addEventListener("click", startRun);
-$("#resetButton").addEventListener("click", reset);
-$("#undoButton").addEventListener("click", () => { if (!state.running) { state.members.pop(); render(); } });
-const sampleButton = document.createElement("button");
-sampleButton.type = "button"; sampleButton.className = "sample-button"; sampleButton.innerHTML = "<span>✦</span> Load sample bridge";
-sampleButton.addEventListener("click", loadSample); document.querySelector(".palette").append(sampleButton);
-render();
+  function finishBeam(point) {
+    if (!state.drawing) return;
+    const drawing = state.drawing;
+    const start = state.nodes.find((node) => node.id === drawing.startId);
+    if (!start) { state.drawing = null; renderPreview(); return; }
+    const endPoint = snapAngle(start, point, drawing.type);
+    if (!onCanvas(endPoint)) { toast("Keep the beam inside the bridge span.", "warning"); state.drawing = null; renderPreview(); return; }
+    let end = nearNode(endPoint, start.id, 26);
+    const endSupport = supportAt(endPoint);
+    if (!end && endSupport) end = state.nodes.find((node) => node.support === endSupport.id) || { id: `n${state.nextId++}`, x: endSupport.x, y: 362, support: endSupport.id };
+    if (!end) end = { id: `n${state.nextId++}`, x: endPoint.x, y: endPoint.y, support: null };
+    if (end.id === start.id || Math.hypot(end.x - start.x, end.y - start.y) < 30) { toast("Move the beam tip farther from its starting joint.", "warning"); state.drawing = null; renderPreview(); return; }
+    const already = state.members.some((member) => (member.a === start.id && member.b === end.id) || (member.a === end.id && member.b === start.id));
+    if (already) { toast("Those two joints already have a beam.", "warning"); state.drawing = null; renderPreview(); return; }
+    saveHistory();
+    if (!state.nodes.some((node) => node.id === end.id)) state.nodes.push(end);
+    state.members.push({ id: `m${state.nextId++}`, a: start.id, b: end.id, type: drawing.type });
+    state.drawing = null; state.running = false; $("#testResult").classList.add("hidden"); render();
+    toast("Beam connected tip to tip.", "success"); setStatus("Bridge build mode", true);
+  }
+  function renderPreview() {
+    previewLayer.replaceChildren();
+    if (!state.drawing) return;
+    const start = state.nodes.find((node) => node.id === state.drawing.startId); if (!start) return;
+    const end = snapAngle(start, state.drawing.point, state.drawing.type);
+    const g = make("g", { class: "beam-preview-group", "pointer-events": "none" });
+    g.append(make("line", { x1: start.x, y1: start.y, x2: end.x, y2: end.y, class: "beam-shadow" }));
+    g.append(make("line", { x1: start.x, y1: start.y, x2: end.x, y2: end.y, class: "beam-core preview-beam" }));
+    g.append(make("circle", { cx: end.x, cy: end.y, r: 10, class: "preview-tip" })); previewLayer.append(g);
+  }
+  function render() {
+    membersLayer.replaceChildren(); nodesLayer.replaceChildren();
+    for (const member of state.members) {
+      const a = state.nodes.find((n) => n.id === member.a), b = state.nodes.find((n) => n.id === member.b); if (!a || !b) continue;
+      const g = make("g", { class: "member-group", tabindex: "0", role: "button", "aria-label": `Remove ${directions[member.type].label} beam`, "data-member": member.id });
+      g.append(make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "beam-shadow" }));
+      g.append(make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "beam-core" }));
+      g.append(make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "beam-highlight" }));
+      g.addEventListener("click", () => removeMember(member.id));
+      g.addEventListener("keydown", (event) => { if (event.key === "Delete" || event.key === "Backspace") removeMember(member.id); });
+      membersLayer.append(g);
+    }
+    for (const node of state.nodes) {
+      const g = make("g", { class: `joint-group${node.support ? " supported-joint" : ""}`, "data-node": node.id, tabindex: "0", role: "button", "aria-label": `${node.support || "Bridge"} joint` });
+      g.append(make("circle", { cx: node.x, cy: node.y, r: 18, class: "joint-hit" }));
+      g.append(make("circle", { cx: node.x, cy: node.y, r: 10, class: "joint-outer" }));
+      g.append(make("circle", { cx: node.x, cy: node.y, r: 4, class: "joint-center" }));
+      g.addEventListener("pointerdown", onNodePointerDown);
+      g.addEventListener("click", (event) => { if (event.detail === 0 && state.selectedBeam) beginBeam(state.selectedBeam, node, { x: node.x + 90, y: node.y }); });
+      nodesLayer.append(g);
+    }
+    renderPreview(); updateInspector();
+    $("#emptyHint").classList.toggle("hidden", state.nodes.length > 0);
+    $("#undoButton").disabled = !state.history.length || state.running;
+  }
+  function onNodePointerDown(event) {
+    if (event.button !== 0 || state.running) return;
+    const id = event.currentTarget.dataset.node;
+    if (state.selectedBeam) {
+      event.preventDefault(); const node = state.nodes.find((n) => n.id === id); beginBeam(state.selectedBeam, node, pointFromEvent(event));
+      svg.setPointerCapture?.(event.pointerId); return;
+    }
+    event.preventDefault(); state.draggingNode = { id, pointerId: event.pointerId, moved: false };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }
+  svg.addEventListener("pointermove", (event) => {
+    const point = pointFromEvent(event);
+    if (state.drawing) { state.drawing.point = point; renderPreview(); }
+    if (state.draggingNode) {
+      const node = state.nodes.find((n) => n.id === state.draggingNode.id); if (!node || node.support) return;
+      if (!state.draggingNode.moved) { saveHistory(); state.draggingNode.moved = true; }
+      node.x = Math.max(28, Math.min(872, point.x)); node.y = Math.max(28, Math.min(390, point.y)); render();
+    }
+  });
+  svg.addEventListener("pointerup", (event) => {
+    if (state.drawing) finishBeam(pointFromEvent(event));
+    if (state.draggingNode) { state.draggingNode = null; render(); }
+  });
+  svg.addEventListener("pointercancel", () => { state.draggingNode = null; if (state.drawing) { state.drawing = null; renderPreview(); } });
+  svg.addEventListener("click", (event) => {
+    if (event.target.closest("[data-node], .member-group") || state.drawing) return;
+    if (state.selectedBeam) { toast("Start a beam by dragging from a joint."); return; }
+  });
+  function removeMember(id) {
+    if (state.running) return; saveHistory(); state.members = state.members.filter((m) => m.id !== id);
+    const used = new Set(state.members.flatMap((m) => [m.a, m.b]));
+    state.nodes = state.nodes.filter((n) => used.has(n.id)); render(); toast("Beam removed.");
+  }
+  function updateInspector() {
+    $("#jointCount").textContent = state.nodes.length; $("#memberCount").textContent = state.members.length;
+    const touches = new Set(state.members.flatMap((m) => [m.a, m.b]));
+    const left = state.nodes.some((n) => n.support === "left" && touches.has(n.id));
+    const right = state.nodes.some((n) => n.support === "right" && touches.has(n.id));
+    const done = [state.nodes.length >= 2, state.members.length > 0, left && right].filter(Boolean).length;
+    $("#progressText").textContent = `${done} of 3`; $("#progressBar").style.width = `${done / 3 * 100}%`;
+    document.querySelector('[data-check="joints"]').classList.toggle("complete", state.nodes.length >= 2);
+    document.querySelector('[data-check="beams"]').classList.toggle("complete", state.members.length > 0);
+    document.querySelector('[data-check="supports"]').classList.toggle("complete", left && right);
+    const title = $("#analysisTitle"), icon = $("#analysisIcon");
+    if (state.running) { title.textContent = "Bridge test running"; icon.textContent = "↻"; }
+    else if (done === 3) { title.textContent = "Ready to explore"; icon.textContent = "✓"; }
+    else if (state.members.length) { title.textContent = "Keep building"; icon.textContent = "…"; }
+    else { title.textContent = "Ready to build"; icon.textContent = "○"; }
+    $("#runButton").disabled = state.running || state.members.length === 0;
+  }
+  function selectTool(type) {
+    state.selectedBeam = type; document.querySelectorAll(".beam-tool").forEach((button) => button.classList.toggle("selected", button.dataset.beam === type));
+    setStatus("Drag from a joint to place the beam", true);
+  }
+  document.querySelectorAll(".beam-tool").forEach((button) => {
+    button.addEventListener("click", () => selectTool(button.dataset.beam));
+    button.addEventListener("dragstart", (event) => { event.dataTransfer.setData("application/x-bridge-beam", button.dataset.beam); event.dataTransfer.effectAllowed = "copy"; selectTool(button.dataset.beam); });
+  });
+  const jointTool = $("#jointTool");
+  jointTool.addEventListener("click", () => { setStatus("Drag a joint onto the span", true); toast("Drag the joint tool onto the canvas to place a joint."); });
+  jointTool.addEventListener("dragstart", (event) => { event.dataTransfer.setData("application/x-bridge-tool", "joint"); event.dataTransfer.effectAllowed = "copy"; });
+  stage.addEventListener("dragover", (event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; });
+  stage.addEventListener("drop", (event) => {
+    event.preventDefault(); const point = pointFromEvent(event);
+    const tool = event.dataTransfer.getData("application/x-bridge-tool");
+    const type = event.dataTransfer.getData("application/x-bridge-beam");
+    if (tool === "joint") { addJoint(point); return; }
+    if (type) {
+      const node = nodeAt(point);
+      if (!node) { toast("Start beams at a joint. Place a joint first.", "warning"); return; }
+      selectTool(type); beginBeam(type, node, point);
+    }
+  });
+  $("#undoButton").addEventListener("click", () => {
+    if (!state.history.length) return;
+    const snapshot = JSON.parse(state.history.pop()); state.nodes = snapshot.nodes; state.members = snapshot.members; state.drawing = null; render(); toast("Last change undone.");
+  });
+  $("#resetButton").addEventListener("click", () => {
+    clearTimeout(state.testTimer); state.nodes = []; state.members = []; state.history = []; state.drawing = null; state.selectedBeam = null; state.running = false;
+    $("#testResult").classList.add("hidden"); carLayer.replaceChildren(); render(); setStatus("Place your first joint"); toast("Workspace cleared.");
+  });
+  $("#runButton").addEventListener("click", () => {
+    if (!state.members.length || state.running) return;
+    const used = new Set(state.members.flatMap((m) => [m.a, m.b]));
+    const left = state.nodes.find((n) => n.support === "left" && used.has(n.id));
+    const right = state.nodes.find((n) => n.support === "right" && used.has(n.id));
+    const result = $("#testResult"); result.classList.remove("hidden", "success", "warning");
+    if (!left || !right) { result.classList.add("warning"); result.innerHTML = "<strong>Not connected yet</strong><span>Extend your beams to the pin and roller supports before running the visual test.</span>"; toast("Connect your design to both supports first.", "warning"); return; }
+    state.running = true; updateInspector(); setStatus("Visual load test", true);
+    result.classList.add("success"); result.innerHTML = "<strong>Bridge test complete</strong><span>Your bridge connects both supports. Try changing the shape or adding more bracing.</span>";
+    const car = make("g", { class: "test-car", transform: "translate(160 320)" });
+    car.append(make("rect", { x: 0, y: 8, width: 52, height: 23, rx: 7 })); car.append(make("path", { d: "M9 8 17 0h19l9 8Z" }));
+    car.append(make("circle", { cx: 13, cy: 33, r: 5 })); car.append(make("circle", { cx: 40, cy: 33, r: 5 })); car.append(make("text", { x: 26, y: -7, "text-anchor": "middle" }));
+    carLayer.replaceChildren(car);
+    const from = 160, distance = 580, duration = 2300, started = performance.now();
+    function animate(now) {
+      const t = Math.min(1, (now - started) / duration); car.setAttribute("transform", `translate(${from + distance * t} 320)`);
+      if (t < 1) state.testTimer = requestAnimationFrame(animate);
+      else { state.running = false; updateInspector(); setStatus("Test complete", false); }
+    }
+    requestAnimationFrame(animate);
+  });
+  render();
+})();
