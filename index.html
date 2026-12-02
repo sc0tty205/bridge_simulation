@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bridgeworks Lab</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <div>
+            <p>Engineering Lab</p>
+            <h1>Bridgeworks</h1>
+          </div>
+        </div>
+        <div class="top-actions">
+          <button id="resetButton" class="icon-button" type="button" title="Reset bridge" aria-label="Reset bridge">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 11V5m0 6h-6"/></svg>
+          </button>
+          <button id="runButton" class="run-button" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            <span>Test bridge</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="workspace">
+        <aside class="palette" aria-label="Member palette">
+          <div class="palette-heading">
+            <span>Members</span>
+            <button id="undoButton" class="undo-button" type="button" title="Undo last member" aria-label="Undo last member">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M5 12h8a6 6 0 0 1 6 6"/></svg>
+            </button>
+          </div>
+          <button class="member-card member-card-steel" data-member="steel" type="button">
+            <span class="member-preview steel-preview"><i></i></span>
+            <span><strong>Steel beam</strong><small>High strength</small></span>
+          </button>
+          <button class="member-card member-card-light" data-member="light" type="button">
+            <span class="member-preview light-preview"><i></i></span>
+            <span><strong>Light beam</strong><small>Low weight</small></span>
+          </button>
+          <button class="member-card member-card-cable" data-member="cable" type="button">
+            <span class="member-preview cable-preview"><i></i></span>
+            <span><strong>Cable</strong><small>Prefer tension</small></span>
+          </button>
+        </aside>
+
+        <section class="canvas-panel">
+          <div class="canvas-toolbar">
+            <div class="status-chip" id="statusChip"><span></span><b>Build mode</b></div>
+            <div class="canvas-tip">Drag a member, then join two points</div>
+          </div>
+          <div id="stage" class="stage">
+            <svg id="bridgeSvg" viewBox="0 0 900 500" role="img" aria-label="Bridge construction workspace">
+              <defs>
+                <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#73c4ea"/><stop offset="1" stop-color="#bfe4f5"/>
+                </linearGradient>
+                <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="5" stdDeviation="5" flood-opacity=".18"/></filter>
+              </defs>
+              <rect width="900" height="500" fill="url(#sky)"/>
+              <g class="clouds" opacity=".55"><ellipse cx="116" cy="82" rx="55" ry="18"/><ellipse cx="150" cy="72" rx="38" ry="24"/><ellipse cx="760" cy="58" rx="65" ry="16"/><ellipse cx="795" cy="48" rx="34" ry="22"/></g>
+              <g id="terrain">
+                <path d="M0 365 Q95 348 190 362 L190 500 L0 500Z" fill="#5cae62"/><path d="M710 362 Q805 346 900 364 L900 500 L710 500Z" fill="#5cae62"/>
+                <path d="M0 365 Q95 348 190 362 L190 500 L0 500Z" fill="#6fba72"/><path d="M710 362 Q805 346 900 364 L900 500 L710 500Z" fill="#6fba72"/>
+                <path d="M0 430 Q95 410 190 430 L190 500 L0 500Z" fill="#7d4e2d"/><path d="M710 430 Q805 410 900 430 L900 500 L710 500Z" fill="#7d4e2d"/>
+                <g fill="#eac7a1" opacity=".55"><circle cx="68" cy="430" r="3"/><circle cx="125" cy="452" r="3"/><circle cx="785" cy="438" r="3"/><circle cx="840" cy="458" r="3"/></g>
+              </g>
+              <g id="nodesLayer"></g>
+              <g id="membersLayer"></g>
+              <g id="carLayer"></g>
+              <g id="forceLabelsLayer"></g>
+            </svg>
+            <div id="emptyHint" class="empty-hint"><strong>Start building</strong><span>Choose a member, then select two points</span></div>
+            <div id="toast" class="toast" role="status" aria-live="polite"></div>
+          </div>
+        </section>
+
+        <aside class="inspector">
+          <div class="inspector-heading">
+            <div><span>Analysis</span><strong id="analysisTitle">Ready to build</strong></div>
+            <span id="analysisIcon" class="analysis-icon">○</span>
+          </div>
+          <div class="inspector-body">
+            <div id="buildSummary">
+              <div class="metric-row"><span>Members</span><strong id="memberCount">0</strong></div>
+              <div class="metric-row"><span>Joints</span><strong id="jointCount">12</strong></div>
+              <div class="divider"></div>
+              <p class="helper-title">Build checklist</p>
+              <div id="checks" class="checks">
+                <div><span class="check-dot"></span><p>Place at least one member</p></div>
+                <div><span class="check-dot"></span><p>Connect both supports</p></div>
+                <div><span class="check-dot"></span><p>Create a stable truss</p></div>
+              </div>
+            </div>
+            <div id="resultsPanel" class="results-panel hidden">
+              <div class="metric-row"><span>Car position</span><strong id="carPosition">—</strong></div>
+              <div class="divider"></div>
+              <p class="helper-title">Support reactions</p>
+              <div id="reactions" class="reaction-list"></div>
+              <div class="divider"></div>
+              <p class="helper-title">Member forces</p>
+              <div id="memberResults" class="member-results"></div>
+            </div>
+          </div>
+        </aside>
+      </section>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>
