@@ -34,3 +34,8 @@ Students can reset the simulation and edit their bridge after a run. Provide cle
 - Multiple cars running at the same time.
 - Dynamic effects such as acceleration, impact, and vibration.
 - Bending, fatigue, and buckling failure analysis.
+
+## Team Workflow
+- Brennan: Add design features to polish the app
+- Malachi: Validation and testing
+- Talon: Finalize the spec and documentation then turn it in
