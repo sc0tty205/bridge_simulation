@@ -1,16 +1,16 @@
 # Bridgeworks
 
-A small, dependency-free browser simulator for exploring how loads travel through a planar bridge truss. Open `index.html` directly in a modern browser, or serve this folder with any static web server; no build step or package install is required.
+Bridgeworks is a small browser simulator for exploring how loads travel through a planar bridge truss. It uses plain HTML, CSS, and JavaScript, with no build step or package installation. Open `index.html` in a modern browser or serve the project folder with a static web server. The stylesheet requests DM Sans and Manrope from Google Fonts; if those fonts cannot be reached, the page uses system fonts.
 
 ## Try it
 
-1. Open the app and choose **Load sample bridge** to see a connected, triangulated truss.
-2. Press **Test bridge**. The car applies a quasi-static 100 kN downward point load at each of the six deck joints in sequence.
-3. Watch the separate support reactions and member axial forces. A run stops if a member exceeds its modeled tensile or compressive capacity.
-4. Press reset to clear the bridge. To design your own, choose a steel beam, light beam, or cable, then click two joints to place it. Click a placed member to remove it; use the undo arrow to remove the last member.
+1. Open the app and choose **Load sample bridge** to load a connected, triangulated truss.
+2. Press **Test bridge**. A 100 kN downward load is applied at each of the six deck joints in sequence.
+3. Review support reactions and member axial forces in the analysis panel. A run stops if a member exceeds its modeled tensile or compressive capacity.
+4. To build a design, choose a steel beam, light beam, or cable, then click two joints. Click a member to remove it, or focus it and press Delete or Backspace. Use Undo to remove the last placed member. Reset clears the design.
 
 ## Model and assumptions
 
-The app assembles and solves the linear-elastic planar truss stiffness matrix for each load position. The left support is pinned (horizontal and vertical restraint); the right support is a roller (vertical restraint). Geometry uses metre-scale coordinates and forces are shown in kN. Material stiffness, area, and tensile/compressive limits are example teaching values in `app.js`, not certified structural design values. The model omits bending, buckling, fatigue, and dynamic or impact effects. Cables are represented by a simple linear member with a small compression limit; this is not a nonlinear tension-only cable model.
+The app assembles and solves a linear-elastic planar truss stiffness matrix for each load position. The left support is pinned (horizontal and vertical restraint); the right support is a roller (vertical restraint). Geometry is scaled to metre units for analysis, and loads and calculated forces are shown in kN. Material stiffness, area, and tensile/compressive limits are simplified teaching values defined in `app.js`; they are not certified structural design values. The model omits bending, buckling, fatigue, and dynamic or impact effects. Cables are represented as linear members with a small compression limit, not as nonlinear tension-only elements.
 
-The stability check detects disconnected deck joints and singular stiffness matrices, and gives a correction hint. This is an educational prototype, not engineering design software.
+Before running, the app checks member connectivity, connections at the two supports, support for each deck joint, and whether the stiffness system can be solved at each load position. Detected invalid designs are blocked with a correction hint. These checks are a simplified educational prototype, not engineering design software. See [spec.md](spec.md) for scope and the planned validation review.
