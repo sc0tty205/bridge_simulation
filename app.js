@@ -57,12 +57,27 @@ function render() {
   layers.forces.replaceChildren();
   for (const member of state.members) {
     const a = nodeById[member.a], b = nodeById[member.b], material = materials[member.type];
-    const line = make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "member-line", stroke: material.color, "stroke-dasharray": material.dash, "data-member-id": member.id, tabindex: 0, role: "button", "aria-label": `${material.name}, remove member` });
-    line.addEventListener("click", (event) => { if (state.running) return; event.stopPropagation(); removeMember(member.id); });
-    line.addEventListener("keydown", (event) => { if (event.key === "Delete" || event.key === "Backspace") removeMember(member.id); });
-    layers.members.append(line);
-    const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
-    layers.members.append(make("circle", { cx: midX, cy: midY, r: 3.2, fill: material.color, class: "member-joint" }));
+    let shape;
+    if (member.type === "cable") {
+      shape = make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "member-line member-cable", stroke: material.color, "stroke-dasharray": material.dash });
+    } else {
+      const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy), halfWidth = 5;
+      const offsetX = -dy / length * halfWidth, offsetY = dx / length * halfWidth;
+      const points = [
+        [a.x + offsetX, a.y + offsetY],
+        [b.x + offsetX, b.y + offsetY],
+        [b.x - offsetX, b.y - offsetY],
+        [a.x - offsetX, a.y - offsetY],
+      ].map((point) => point.join(",")).join(" ");
+      shape = make("polygon", { points, class: "member-beam", fill: material.color });
+    }
+    shape.setAttribute("data-member-id", member.id);
+    shape.setAttribute("tabindex", "0");
+    shape.setAttribute("role", "button");
+    shape.setAttribute("aria-label", `${material.name}, remove member`);
+    shape.addEventListener("click", (event) => { if (state.running) return; event.stopPropagation(); removeMember(member.id); });
+    shape.addEventListener("keydown", (event) => { if (event.key === "Delete" || event.key === "Backspace") removeMember(member.id); });
+    layers.members.append(shape);
   }
   // Pin and roller support symbols, anchored under the end deck joints.
   for (const [x, label] of [[190, "Pin support"], [710, "Roller support"]]) {
