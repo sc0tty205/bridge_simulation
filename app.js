@@ -18,7 +18,7 @@ const materials = {
   light: { name: "Light beam", color: "#e69a40", E: 70e6, A: 0.005, tension: 150, compression: 150, dash: "" },
   cable: { name: "Cable", color: "#bf5260", E: 160e6, A: 0.002, tension: 250, compression: 8, dash: "8 5" },
 };
-const state = { members: [], selectedType: null, firstNode: null, erasing: false, running: false, timer: null, lastResults: null, toastTimer: null };
+const state = { members: [], selectedType: null, firstNode: null, erasing: false, running: false, timer: null, lastResults: null, runResults: [], toastTimer: null };
 const $ = (selector) => document.querySelector(selector);
 const make = (tag, attrs = {}) => {
   const element = document.createElementNS(SVG_NS, tag);
@@ -205,6 +205,7 @@ function refreshAnalysis() {
   else if (invalid) { title.textContent = "Needs attention"; icon.textContent = "!"; icon.className = "analysis-icon warning"; }
   else { title.textContent = "Ready to test"; icon.textContent = "✓"; icon.className = "analysis-icon success"; }
   button.disabled = state.running;
+  $("#downloadButton").disabled = state.running || !state.lastResults;
   if (!state.running && state.members.length) {
     const checks = $("#checks");
     checks.innerHTML = `<div class="${state.members.length ? "done" : ""}"><span class="check-dot"></span><p>${state.members.length} member${state.members.length === 1 ? "" : "s"} placed</p></div><div class="${adjacentToSupport("d0") && adjacentToSupport("d5") ? "done" : ""}"><span class="check-dot"></span><p>Connect both supports</p></div><div class="${!invalid ? "done" : ""}"><span class="check-dot"></span><p>${invalid || "Truss is stable"}</p></div>`;
@@ -246,7 +247,7 @@ function startRun() {
   if (!state.members.length) { toast("Build a bridge first. Try the sample bridge to see how it works.", "warning"); return; }
   const issue = validateDesign();
   if (issue) { toast(issue, "warning"); $("#analysisTitle").textContent = "Needs attention"; return; }
-  state.running = true; state.lastResults = null; state.runIndex = 0;
+  state.running = true; state.lastResults = null; state.runResults = []; state.runIndex = 0;
   setMode("Car crossing", "running");
   $("#runButton span").textContent = "Testing…";
   $("#runButton svg").innerHTML = '<path d="M7 5h4v14H7zM14 5h4v14h-4z"/>';
@@ -260,6 +261,19 @@ function runStep() {
   try { result = solve(nodeId); } catch { finishRun(false, "The structure became unstable during the test."); return; }
   drawCar(nodeId);
   const failed = result.memberForces.find(({ member, force }) => force > materials[member.type].tension + 1e-5 || -force > materials[member.type].compression + 1e-5);
+  state.runResults.push({
+    loadStep: state.runIndex + 1,
+    loadNodeId: nodeId,
+    reactions: result.reactions,
+    memberForces: result.memberForces.map(({ member, force }) => ({
+      id: member.id,
+      type: member.type,
+      a: member.a,
+      b: member.b,
+      force,
+      failed: failed?.member.id === member.id,
+    })),
+  });
   showResults({ ...result, failed: Boolean(failed), complete: false }, nodeId);
   if (failed) {
     const type = forceType(failed.force);
@@ -286,8 +300,40 @@ function finishRun(success, message = "Bridge held the 100 kN car load across th
   $("#runButton svg").innerHTML = '<path d="M8 5v14l11-7z"/>';
   $("#runButton").disabled = false;
 }
+function csvCell(value) {
+  if (typeof value === "number") return String(value);
+  return `"${String(value ?? "").replaceAll('"', '""')}"`;
+}
+function downloadResults() {
+  if (state.running || !state.lastResults || !state.runResults.length) return;
+  const outcome = state.lastResults.failed ? "Failed" : state.lastResults.complete ? "Passed" : "Incomplete";
+  const header = [
+    "Test outcome", "Load step", "Car position",
+    "Left support horizontal reaction (kN)", "Left support vertical reaction (kN)", "Right support vertical reaction (kN)",
+    "Member ID", "Member type", "Start joint", "End joint", "Member force (kN)", "Force type", "Capacity limit (kN)", "Member status",
+  ];
+  const rows = state.runResults.flatMap((step) => step.memberForces.map((entry) => {
+    const tension = entry.force >= 0;
+    const capacity = tension ? materials[entry.type].tension : materials[entry.type].compression;
+    return [
+      outcome, step.loadStep, `Deck joint ${nodeById[step.loadNodeId].m + 1}`,
+      step.reactions.leftX, step.reactions.leftY, step.reactions.rightY,
+      entry.id, materials[entry.type].name, entry.a, entry.b, entry.force,
+      tension ? "Tension" : "Compression", capacity, entry.failed ? "Exceeded limit" : "Within limit",
+    ];
+  }));
+  const csv = `\uFEFF${[header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "bridge-test-results.csv";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 function reset() {
-  clearTimeout(state.timer); state.members = []; state.running = false; state.lastResults = null; state.selectedType = null; state.firstNode = null; state.erasing = false;
+  clearTimeout(state.timer); state.members = []; state.running = false; state.lastResults = null; state.runResults = []; state.selectedType = null; state.firstNode = null; state.erasing = false;
   layers.car.replaceChildren(); layers.forces.replaceChildren();
   document.querySelectorAll(".member-card").forEach((el) => el.classList.remove("active"));
   $("#runButton span").textContent = "Test bridge"; $("#runButton svg").innerHTML = '<path d="M8 5v14l11-7z"/>';
@@ -300,7 +346,7 @@ function loadSample() {
   for (let i = 0; i < 5; i++) { add(`d${i}`, `d${i+1}`); add(`b${i}`, `b${i+1}`); }
   for (let i = 0; i < 6; i++) add(`d${i}`, `b${i}`);
   for (let i = 0; i < 5; i++) { if (i % 2 === 0) add(`b${i}`, `d${i+1}`); else add(`d${i}`, `b${i+1}`); }
-  state.members = members; state.lastResults = null; state.selectedType = null; state.firstNode = null; state.erasing = false;
+  state.members = members; state.lastResults = null; state.runResults = []; state.selectedType = null; state.firstNode = null; state.erasing = false;
   document.querySelectorAll(".member-card").forEach((el) => el.classList.remove("active"));
   render(); toast("Sample truss loaded. Press Test bridge to run the 100 kN car across.", "success");
 }
@@ -319,6 +365,7 @@ stage.addEventListener("drop", (event) => {
 });
 $("#runButton").addEventListener("click", startRun);
 $("#resetButton").addEventListener("click", reset);
+$("#downloadButton").addEventListener("click", downloadResults);
 $("#eraseButton").addEventListener("click", () => setEraseMode(!state.erasing));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.erasing) setEraseMode(false);

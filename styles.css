@@ -10,3 +10,7 @@
 .undo-button.active{background:#fff4df;border-color:#e3c27b;color:#8a6020}
 .status-chip.erasing>span{background:#c25761;box-shadow:0 0 0 3px #c2576122}
 .member-line.erase-target{cursor:crosshair}
+.download-button{height:44px;padding:0 13px;border:1px solid #dfe7ea;border-radius:12px;background:#fff;color:#456271;font-size:12px;font-weight:700;cursor:pointer;transition:.18s}
+.download-button:hover:not(:disabled){border-color:#9bbac6;color:#276b88}
+.download-button:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:680px){.download-button{height:40px;padding:0 9px;font-size:10px}}
