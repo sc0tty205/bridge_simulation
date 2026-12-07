@@ -6,4 +6,7 @@
 .member-light{stroke-width:7}
 .member-cable{stroke-width:3}
 .member-cable:hover{stroke-width:5}
-.member-line{filter:none}
+.member-line{filter:none;cursor:default}
+.undo-button.active{background:#fff4df;border-color:#e3c27b;color:#8a6020}
+.status-chip.erasing>span{background:#c25761;box-shadow:0 0 0 3px #c2576122}
+.member-line.erase-target{cursor:crosshair}

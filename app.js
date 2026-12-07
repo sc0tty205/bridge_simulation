@@ -18,7 +18,7 @@ const materials = {
   light: { name: "Light beam", color: "#e69a40", E: 70e6, A: 0.005, tension: 150, compression: 150, dash: "" },
   cable: { name: "Cable", color: "#bf5260", E: 160e6, A: 0.002, tension: 250, compression: 8, dash: "8 5" },
 };
-const state = { members: [], selectedType: null, firstNode: null, running: false, timer: null, lastResults: null, toastTimer: null };
+const state = { members: [], selectedType: null, firstNode: null, erasing: false, running: false, timer: null, lastResults: null, toastTimer: null };
 const $ = (selector) => document.querySelector(selector);
 const make = (tag, attrs = {}) => {
   const element = document.createElementNS(SVG_NS, tag);
@@ -48,9 +48,14 @@ function render() {
   layers.forces.replaceChildren();
   for (const member of state.members) {
     const a = nodeById[member.a], b = nodeById[member.b], material = materials[member.type];
-    const line = make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `member-line member-${member.type}`, stroke: material.color, "stroke-dasharray": material.dash, "data-member-id": member.id, tabindex: 0, role: "button", "aria-label": `${material.name}, remove member` });
-    line.addEventListener("click", (event) => { if (state.running) return; event.stopPropagation(); removeMember(member.id); });
-    line.addEventListener("keydown", (event) => { if (event.key === "Delete" || event.key === "Backspace") removeMember(member.id); });
+    const line = make("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `member-line member-${member.type}${state.erasing ? " erase-target" : ""}`, stroke: material.color, "stroke-dasharray": material.dash, "data-member-id": member.id, tabindex: state.erasing ? 0 : -1, role: "button", "aria-label": `${material.name}${state.erasing ? ", click to erase" : ""}` });
+    line.addEventListener("click", (event) => { if (state.running) return; event.stopPropagation(); if (state.erasing) removeMember(member.id); });
+    line.addEventListener("keydown", (event) => {
+      if (state.erasing && ["Delete", "Backspace", "Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        removeMember(member.id);
+      }
+    });
     layers.members.append(line);
   }
   // Pin and roller support symbols, anchored under the end deck joints.
@@ -67,7 +72,10 @@ function render() {
   }
   $("#memberCount").textContent = state.members.length;
   $("#emptyHint").classList.toggle("hidden", state.members.length > 0);
-  $("#undoButton").disabled = state.members.length === 0 || state.running;
+  const eraseButton = $("#eraseButton");
+  eraseButton.disabled = (state.members.length === 0 && !state.erasing) || state.running;
+  eraseButton.classList.toggle("active", state.erasing);
+  eraseButton.setAttribute("aria-pressed", String(state.erasing));
   refreshAnalysis();
 }
 function onNodeClick(event) {
@@ -94,6 +102,7 @@ function onNodeClick(event) {
 }
 function selectMaterial(type) {
   if (state.running) return;
+  state.erasing = false;
   state.selectedType = type;
   state.firstNode = null;
   document.querySelectorAll(".member-card").forEach((el) => el.classList.toggle("active", el.dataset.member === type));
@@ -103,6 +112,20 @@ function selectMaterial(type) {
 }
 function removeMember(id) {
   state.members = state.members.filter((member) => member.id !== id);
+  render();
+}
+function setEraseMode(active) {
+  if (state.running) return;
+  state.erasing = active;
+  state.firstNode = null;
+  if (active) {
+    state.selectedType = null;
+    document.querySelectorAll(".member-card").forEach((el) => el.classList.remove("active"));
+    setMode("Erase mode: click a member", "erasing");
+    toast("Click a beam or cable to erase it. Press Escape to exit.");
+  } else {
+    setMode("Build mode");
+  }
   render();
 }
 
@@ -264,7 +287,7 @@ function finishRun(success, message = "Bridge held the 100 kN car load across th
   $("#runButton").disabled = false;
 }
 function reset() {
-  clearTimeout(state.timer); state.members = []; state.running = false; state.lastResults = null; state.selectedType = null; state.firstNode = null;
+  clearTimeout(state.timer); state.members = []; state.running = false; state.lastResults = null; state.selectedType = null; state.firstNode = null; state.erasing = false;
   layers.car.replaceChildren(); layers.forces.replaceChildren();
   document.querySelectorAll(".member-card").forEach((el) => el.classList.remove("active"));
   $("#runButton span").textContent = "Test bridge"; $("#runButton svg").innerHTML = '<path d="M8 5v14l11-7z"/>';
@@ -277,7 +300,7 @@ function loadSample() {
   for (let i = 0; i < 5; i++) { add(`d${i}`, `d${i+1}`); add(`b${i}`, `b${i+1}`); }
   for (let i = 0; i < 6; i++) add(`d${i}`, `b${i}`);
   for (let i = 0; i < 5; i++) { if (i % 2 === 0) add(`b${i}`, `d${i+1}`); else add(`d${i}`, `b${i+1}`); }
-  state.members = members; state.lastResults = null; state.selectedType = null; state.firstNode = null;
+  state.members = members; state.lastResults = null; state.selectedType = null; state.firstNode = null; state.erasing = false;
   document.querySelectorAll(".member-card").forEach((el) => el.classList.remove("active"));
   render(); toast("Sample truss loaded. Press Test bridge to run the 100 kN car across.", "success");
 }
@@ -296,7 +319,10 @@ stage.addEventListener("drop", (event) => {
 });
 $("#runButton").addEventListener("click", startRun);
 $("#resetButton").addEventListener("click", reset);
-$("#undoButton").addEventListener("click", () => { if (!state.running) { state.members.pop(); render(); } });
+$("#eraseButton").addEventListener("click", () => setEraseMode(!state.erasing));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.erasing) setEraseMode(false);
+});
 const sampleButton = document.createElement("button");
 sampleButton.type = "button"; sampleButton.className = "sample-button"; sampleButton.innerHTML = "<span>✦</span> Load sample bridge";
 sampleButton.addEventListener("click", loadSample); document.querySelector(".palette").append(sampleButton);
