@@ -117,7 +117,7 @@ function removeMember(id) {
   render();
 }
 
-// Linear-elastic 2D truss stiffness solver; force unit is kN and length unit is m.
+// Linear-elastic 2D truss stiffness solver;  unit is kN and length unit is m.
 function solve(loadNodeId) {
   const dofCount = nodes.length * 2;
   const K = Array.from({ length: dofCount }, () => Array(dofCount).fill(0));
@@ -142,13 +142,25 @@ function solve(loadNodeId) {
   const displacement = Array(dofCount).fill(0);
   free.forEach((dof, i) => displacement[dof] = solved[i]);
   const residual = K.map((row, i) => row.reduce((sum, value, j) => sum + value * displacement[j], 0) - load[i]);
-  const memberForces = state.members.map((member) => {
+    const memberForces = state.members.map((member) => {
     const a = nodeById[member.a], b = nodeById[member.b], material = materials[member.type];
-    const dx = (b.x - a.x) / 104, dy = (b.y - a.y) / 100, length = Math.hypot(dx, dy), c = dx/length, s = dy/length;
-    const extension = c * (displacement[index(member.b)] - displacement[index(member.a)]) + s * (displacement[index(member.b)+1] - displacement[index(member.a)+1]);
+    const dx = (b.x - a.x) / 104, dy = (b.y - a.y) / 100;
+    const length = Math.hypot(dx, dy), c = dx / length, s = dy / length;
+    const extension =
+      c * (displacement[index(member.b)] - displacement[index(member.a)]) +
+      s * (displacement[index(member.b) + 1] - displacement[index(member.a) + 1]);
+
     return { member, force: material.E * material.A / length * extension };
   });
-  return { reactions: { leftX: residual[index("d0")], leftY: residual[index("d0")+1], rightY: residual[index("d5")+1] }, memberForces };
+
+  return {
+    reactions: {
+      leftX: residual[index("d0")],
+      leftY: residual[index("d0") + 1],
+      rightY: residual[index("d5") + 1],
+    },
+    memberForces,
+  };
 }
 function gaussianSolve(matrix, vector) {
   const n = vector.length, a = matrix.map((row, i) => [...row, vector[i]]);
@@ -234,7 +246,7 @@ function startRun() {
   if (!state.members.length) { toast("Build a bridge first. Try the sample bridge to see how it works.", "warning"); return; }
   const issue = validateDesign();
   if (issue) { toast(issue, "warning"); $("#analysisTitle").textContent = "Needs attention"; return; }
-  state.running = true; state.lastResults = null; state.runIndex = 0;
+  state.running = true; state.lastResults = null; state.runIndex = 0; state.governingCase = null;
   setMode("Car crossing", "running");
   $("#runButton span").textContent = "Testing…";
   $("#runButton svg").innerHTML = '<path d="M7 5h4v14H7zM14 5h4v14h-4z"/>';
@@ -242,40 +254,109 @@ function startRun() {
   runStep();
 }
 function runStep() {
-  if (state.runIndex >= 6) { finishRun(true); return; }
-  const nodeId = `d${state.runIndex}`;
-  let result;
-  try { result = solve(nodeId); } catch { finishRun(false, "The structure became unstable during the test."); return; }
-  drawCar(nodeId);
-  const failed = result.memberForces.find(({ member, force }) => force > materials[member.type].tension + 1e-5 || -force > materials[member.type].compression + 1e-5);
-  showResults({ ...result, failed: Boolean(failed), complete: false }, nodeId);
-  if (failed) {
-    const type = forceType(failed.force);
-    finishRun(false, `Bridge failed at deck joint ${state.runIndex + 1}: ${materials[failed.member.type].name} exceeded its ${type} limit (${Math.abs(failed.force).toFixed(1)} kN).`, failed);
+  if (state.runIndex >= 6) {
+    finishRun(true);
     return;
   }
+
+  const nodeId = `d${state.runIndex}`;
+  let result;
+
+  try {
+    result = solve(nodeId);
+  } catch {
+    finishRun(false, "The structure became unstable during the test.");
+    return;
+  }
+
+  const magnitude = maximumMemberForce(result);
+  if (
+    !state.governingCase ||
+    magnitude > maximumMemberForce(state.governingCase.result)
+  ) {
+    state.governingCase = { result, loadNodeId: nodeId };
+  }
+
+  drawCar(nodeId);
+  const failed = result.memberForces.find(
+    ({ member, force }) =>
+      force > materials[member.type].tension + 1e-5 ||
+      -force > materials[member.type].compression + 1e-5
+  );
+
+  showResults({ ...result, failed: Boolean(failed), complete: false }, nodeId);
+
+  if (failed) {
+    const type = forceType(failed.force);
+    finishRun(
+      false,
+      `Bridge failed at deck joint ${state.runIndex + 1}: ${materials[failed.member.type].name} exceeded its ${type} limit (${Math.abs(failed.force).toFixed(1)} kN).`,
+      failed
+    );
+    return;
+  }
+
   state.runIndex++;
   state.timer = setTimeout(runStep, 850);
 }
 function forceType(force) { return force >= 0 ? "tension" : "compression"; }
-function finishRun(success, message = "Bridge held the 100 kN car load across the span.", failedMember = null) {
-  clearTimeout(state.timer); state.running = false;
+function maximumMemberForce(result) {
+  return Math.max(
+    0,
+    ...result.memberForces.map(({ force }) => Math.abs(force))
+  );
+}
+function finishRun(
+  success,
+  message = "Bridge held the 100 kN car load across the span.",
+  failedMember = null
+) {
+  clearTimeout(state.timer);
+  state.running = false;
+
   if (failedMember) {
-    state.lastResults.failed = true;
-    state.lastResults.memberForces = state.lastResults.memberForces.map((entry) => ({ ...entry, failed: entry.member.id === failedMember.member.id }));
-    showResults(state.lastResults, `d${state.runIndex}`);
+    if (state.lastResults) {
+      state.lastResults.failed = true;
+      state.lastResults.memberForces = state.lastResults.memberForces.map(
+        (entry) => ({
+          ...entry,
+          failed: entry.member.id === failedMember.member.id,
+        })
+      );
+      showResults(state.lastResults, `d${state.runIndex}`);
+    }
     toast(message, "error");
   } else if (success) {
-    state.lastResults.complete = true;
-    refreshAnalysis(); toast(message, "success");
-  } else { state.lastResults = null; refreshAnalysis(); toast(message, "error"); }
+    if (state.governingCase) {
+      showResults(
+        { ...state.governingCase.result, failed: false, complete: true },
+        state.governingCase.loadNodeId
+      );
+    } else if (state.lastResults) {
+      state.lastResults.complete = true;
+    }
+
+    refreshAnalysis();
+    toast(message, "success");
+  } else {
+    state.lastResults = null;
+    refreshAnalysis();
+    toast(message, "error");
+  }
+
   setMode(success ? "Test complete" : "Test stopped", success ? "success" : "error");
   $("#runButton span").textContent = "Test bridge";
   $("#runButton svg").innerHTML = '<path d="M8 5v14l11-7z"/>';
   $("#runButton").disabled = false;
 }
 function reset() {
-  clearTimeout(state.timer); state.members = []; state.running = false; state.lastResults = null; state.selectedType = null; state.firstNode = null;
+  clearTimeout(state.timer);
+  state.members = [];
+  state.running = false;
+  state.lastResults = null;
+  state.governingCase = null;
+  state.selectedType = null;
+  state.firstNode = null;
   layers.car.replaceChildren(); layers.forces.replaceChildren();
   document.querySelectorAll(".member-card").forEach((el) => el.classList.remove("active"));
   $("#runButton span").textContent = "Test bridge"; $("#runButton svg").innerHTML = '<path d="M8 5v14l11-7z"/>';
@@ -288,7 +369,11 @@ function loadSample() {
   for (let i = 0; i < 5; i++) { add(`d${i}`, `d${i+1}`); add(`b${i}`, `b${i+1}`); }
   for (let i = 0; i < 6; i++) add(`d${i}`, `b${i}`);
   for (let i = 0; i < 5; i++) { if (i % 2 === 0) add(`b${i}`, `d${i+1}`); else add(`d${i}`, `b${i+1}`); }
-  state.members = members; state.lastResults = null; state.selectedType = null; state.firstNode = null;
+  state.members = members;
+  state.lastResults = null;
+  state.governingCase = null;
+  state.selectedType = null;
+  state.firstNode = null;
   document.querySelectorAll(".member-card").forEach((el) => el.classList.remove("active"));
   render(); toast("Sample truss loaded. Press Test bridge to run the 100 kN car across.", "success");
 }
