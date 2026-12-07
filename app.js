@@ -18,7 +18,16 @@ const materials = {
   light: { name: "Light beam", color: "#e69a40", E: 70e6, A: 0.005, tension: 150, compression: 150, dash: "" },
   cable: { name: "Cable", color: "#bf5260", E: 160e6, A: 0.002, tension: 250, compression: 8, dash: "8 5" },
 };
-const state = { members: [], selectedType: null, firstNode: null, running: false, timer: null, lastResults: null, toastTimer: null };
+const state = {
+  members: [],
+  selectedType: null,
+  firstNode: null,
+  running: false,
+  timer: null,
+  lastResults: null,
+  toastTimer: null,
+  governingCase: null,
+};
 const $ = (selector) => document.querySelector(selector);
 const make = (tag, attrs = {}) => {
   const element = document.createElementNS(SVG_NS, tag);
